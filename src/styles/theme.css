@@ -1,0 +1,16 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+@theme {
+  --font-sans: 'Noto Sans','Noto Sans Devanagari',sans-serif;
+  --color-primary:#800020; --color-sidebar:#70001c; --color-primary-light:#f9e1e5;
+  --color-accent:#ffc107; --color-accent-light:#fff0c2; --color-page:#f5f5f5;
+  --color-line:#dedede; --color-head:#e7e7e7; --color-muted:#666;
+  --color-success:#2f7a1d; --color-success-light:#e2f3d7;
+  --color-danger:#c62828; --color-danger-light:#fce0e3;
+  --color-info:#245b9e; --color-info-light:#dfedff;
+}
+body { @apply bg-page font-sans text-[15px] font-normal leading-relaxed text-neutral-900 antialiased; }
+.card { @apply rounded-lg border border-line bg-white p-4; }
+.field { @apply h-10 rounded-md border border-neutral-400 bg-white px-3; }
+.btn { @apply h-10 rounded-md border border-primary px-5 font-semibold text-primary; }
+.btn-solid { @apply bg-primary text-white; }
