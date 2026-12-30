@@ -266,3 +266,39 @@ test('linked jobs block category deletion before a DELETE request', async t => {
   await categories.deleteCategoryApi({ ...category, totalJobs: 0 });
   assert.deepEqual(remove.mock.calls[0].arguments, ['/api/admin/job-categories/7']);
 });
+
+test('Vercel sends API requests through its rewrite and keeps asset links on the backend', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { rewrites } = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url)));
+  assert.equal(rewrites[0].source, '/api/:path*');
+  assert.equal(rewrites[0].destination, 'https://privatejob.riderpe.com/api/:path*');
+  assert.equal(rewrites.at(-1).destination, '/index.html');
+  const { default: client, resolveAssetUrl } = await vite.ssrLoadModule('/src/services/apiClient.js?vercel');
+  const original = { location: globalThis.location, localStorage: globalThis.localStorage, fetch: globalThis.fetch };
+  const origin = 'https://private-job-rix8.vercel.app';
+  const calls = [];
+  try {
+    globalThis.location = new URL(origin + '/login');
+    globalThis.localStorage = { getItem: () => 'test-only' };
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url, ...options });
+      return Response.json({ success: true });
+    };
+    await client.post('/api/admin/auth/login', { username: 'example' });
+    await client.get('/api/admin/users', { page: 2, limit: 10 });
+    const upload = new FormData();
+    await client.put('/api/admin/payment-settings', upload, true);
+    assert.equal(calls[0].url, origin + '/api/admin/auth/login');
+    assert.equal(calls[1].url, origin + '/api/admin/users?page=2&limit=10');
+    assert.equal(calls[1].headers.Authorization, 'Bearer test-only');
+    assert.equal(calls[2].body, upload);
+    assert.equal(calls[2].url, origin + '/api/admin/payment-settings');
+    assert.equal(calls[2].headers['Content-Type'], undefined);
+    assert.notEqual(new URL(resolveAssetUrl('/uploads/example.png')).origin, origin);
+    globalThis.location = new URL('http://localhost:5173');
+    await client.get('/api/admin/dashboard');
+    assert.equal(new URL(calls[3].url).origin, new URL(resolveAssetUrl('/uploads/example.png')).origin);
+  } finally {
+    Object.assign(globalThis, original);
+  }
+});

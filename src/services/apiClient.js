@@ -15,7 +15,10 @@ export const resolveAssetUrl = (path) => {
 };
 
 const buildUrl = (endpoint, params) => {
-  const url = new URL(`${BASE_URL}${endpoint}`);
+  // Vercel forwards /api before the SPA fallback. Keep uploads on the API origin.
+  const onVercel = globalThis.location?.hostname.endsWith('.vercel.app');
+  const origin = onVercel ? globalThis.location.origin : BASE_URL;
+  const url = new URL(`${origin}${endpoint}`);
   if (params) {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== '') {
