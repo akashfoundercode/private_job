@@ -12,13 +12,13 @@ const CategoriesPage = lazy(() => import('../pages/Categories/CategoriesPage'));
 const JobsPage = lazy(() => import('../pages/Jobs/JobsPage'));
 const ApplicationsPage = lazy(() => import('../pages/Applications/ApplicationsPage'));
 const PlansPage = lazy(() => import('../pages/Plans/PlansPage'));
-// const SubscriptionsPage = lazy(() => import('../pages/Subscriptions/SubscriptionsPage'));
-// const PaymentsPage = lazy(() => import('../pages/Payments/PaymentsPage'));
-// const InvitesPage = lazy(() => import('../pages/Invites/InvitesPage'));
-// const BannersPage = lazy(() => import('../pages/Banners/BannersPage'));
-// const NotificationsPage = lazy(() => import('../pages/Notifications/NotificationsPage'));
-// const CmsPage = lazy(() => import('../pages/Cms/CmsPage'));
-// const SettingsPage = lazy(() => import('../pages/Settings/SettingsPage'));
+const SubscriptionsPage = lazy(() => import('../pages/Subscriptions/SubscriptionsPage'));
+const PaymentsPage = lazy(() => import('../pages/Payments/PaymentsPage'));
+const InvitesPage = lazy(() => import('../pages/Invites/InvitesPage'));
+const BannersPage = lazy(() => import('../pages/Banners/BannersPage'));
+const NotificationsPage = lazy(() => import('../pages/Notifications/NotificationsPage'));
+const CmsPage = lazy(() => import('../pages/Cms/CmsPage'));
+const SettingsPage = lazy(() => import('../pages/Settings/SettingsPage'));
 
 export default function AppRoutes() {
   const { isAuthenticated } = useAuth();
