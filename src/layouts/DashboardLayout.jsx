@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Bell, Calendar, Check, ChevronDown, LogOut, Menu, X } from 'lucide-react';
 import toast from 'react-hot-toast';
+import Loader from '../components/Loader';
 import { MENU_ITEMS, ROUTES } from '../constants/routes';
 import useAuth from '../hooks/useAuth';
 import logo from '../assets/logos/PrivateJob Logo.png';
@@ -15,10 +16,16 @@ export default function DashboardLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState('Dec 2026');
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const calendarRef = useRef(null);
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
   const title = MENU_ITEMS.find((item) => item.path === pathname)?.label;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setInitialLoading(false), 2700);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const onOutsideClick = (e) => {
@@ -75,6 +82,11 @@ export default function DashboardLayout() {
 
   return (
     <div className="flex min-h-dvh bg-page">
+      {initialLoading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white">
+          <Loader label="Loading dashboard…" />
+        </div>
+      )}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/50 lg:hidden"
@@ -167,7 +179,9 @@ export default function DashboardLayout() {
           </div>
         </header>
         <main className="flex-1 p-3 sm:p-4 lg:p-6">
-          <Outlet />
+          <div key={pathname} className="pj-page-enter">
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>

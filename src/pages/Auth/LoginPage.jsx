@@ -22,6 +22,10 @@ export default function LoginPage() {
     defaultValues: { username: 'admin', password: 'admin123' },
   });
 
+  const onSubmit = (values) => {
+    login({ name: values.username });
+  };
+
   const input = (name, label, type, Icon, autoComplete, extra) => (
     <label className="block text-sm font-semibold text-neutral-800">{label}
       <div className="relative mt-1.5">
@@ -40,14 +44,14 @@ export default function LoginPage() {
   );
 
   return (
-    <div className="grid min-h-dvh bg-white lg:grid-cols-[52%_48%]">
+    <div className="relative grid min-h-dvh bg-white lg:grid-cols-[52%_48%]">
       <section className="hidden flex-col items-center justify-center gap-6 bg-cover bg-center p-8 lg:flex xl:p-12" style={{ backgroundImage: `url(${loginBg})` }}>
         <img src={loginHeading} alt="Find talent. Manage hiring." className="max-h-[22vh] w-full max-w-md object-contain drop-shadow-xl xl:max-w-lg" />
         <img src={loginIcon} alt="PrivateJob" className="max-h-[48vh] w-full max-w-sm object-contain drop-shadow-2xl xl:max-w-md" />
       </section>
       <div className="flex min-h-dvh flex-col items-center justify-between bg-gradient-to-br from-[#fdf7f8] via-white to-[#fffaf0] px-4 py-6 sm:p-8 lg:min-h-0 lg:p-10">
         <div className="hidden lg:block" />
-        <form onSubmit={handleSubmit((v) => login({ name: v.username }))} className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-12px_rgba(128,0,32,0.12)]">
+        <form onSubmit={handleSubmit(onSubmit)} className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-12px_rgba(128,0,32,0.12)]">
           <div className="h-1.5 w-full bg-gradient-to-r from-primary via-[#b3002d] to-accent" />
           <div className="space-y-4 p-5 sm:space-y-5 sm:p-8">
             <img src={logo} alt="PrivateJob" className="mx-auto w-36 object-contain sm:w-44" />
