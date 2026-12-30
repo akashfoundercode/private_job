@@ -28,7 +28,7 @@ export const MENU_ITEMS = [
   { label: 'Job Applications', path: ROUTES.APPLICATIONS, icon: FileText },
   { label: 'Subscription Plans', path: ROUTES.PLANS, icon: Tag },
   { label: 'Subscriptions', path: ROUTES.SUBSCRIPTIONS, icon: RefreshCw },
-  { label: 'Payment Requests', path: ROUTES.PAYMENTS, icon: Wallet },
+  { label: 'Payment Verification', path: ROUTES.PAYMENTS, icon: Wallet },
   { label: 'Invited People', path: ROUTES.INVITES, icon: Users },
   { label: 'Banner Management', path: ROUTES.BANNERS, icon: Image },
   { label: 'Notifications', path: ROUTES.NOTIFICATIONS, icon: Bell },

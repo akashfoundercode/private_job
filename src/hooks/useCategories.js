@@ -1,6 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { getCategories } from '../services/categoryService';
+import {
+  createCategoryApi,
+  deleteCategoryApi,
+  getCategories,
+  updateCategoryApi,
+} from '../services/categoryService';
 
 const CATEGORIES_QUERY_KEY = ['categories'];
 
@@ -8,38 +13,57 @@ const useCategories = () => {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: CATEGORIES_QUERY_KEY,
-    queryFn: getCategories,
-    staleTime: Infinity,
+    queryFn: () => getCategories(),
+    retry: false,
   });
 
-  const addCategory = (payload) => {
-    queryClient.setQueryData(CATEGORIES_QUERY_KEY, (list = []) => [
-      { id: list.length ? Math.max(...list.map((c) => c.id)) + 1 : 1, totalJobs: 0, ...payload },
-      ...list,
-    ]);
-    toast.success(`Category "${payload.name}" added`);
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY });
+
+  const addCategory = async (payload) => {
+    try {
+      await createCategoryApi(payload);
+      await invalidate();
+      toast.success(`Category "${payload.name}" added`);
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Failed to add category');
+    }
   };
 
-  const updateCategory = (id, payload) => {
-    queryClient.setQueryData(CATEGORIES_QUERY_KEY, (list = []) =>
-      list.map((c) => (c.id === id ? { ...c, ...payload } : c))
-    );
-    toast.success(`Category "${payload.name}" updated`);
+  const updateCategory = async (id, payload) => {
+    try {
+      await updateCategoryApi(id, payload);
+      await invalidate();
+      toast.success(`Category "${payload.name}" updated`);
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Failed to update category');
+    }
   };
 
-  const deleteCategory = (category) => {
-    queryClient.setQueryData(CATEGORIES_QUERY_KEY, (list = []) =>
-      list.filter((c) => c.id !== category.id)
-    );
-    toast.success(`Category "${category.name}" deleted`);
+  const deleteCategory = async (category) => {
+    try {
+      await deleteCategoryApi(category);
+      await invalidate();
+      toast.success(`Category "${category.name}" deleted`);
+      return true;
+    } catch (err) {
+      await invalidate();
+      const current = queryClient.getQueryData(CATEGORIES_QUERY_KEY)?.find(c => c.id === category.id);
+      if (!Number(current?.totalJobs)) toast.error(err.message || 'Failed to delete category');
+    }
   };
 
-  const toggleCategoryStatus = (category) => {
-    const status = category.status === 'Active' ? 'Inactive' : 'Active';
-    queryClient.setQueryData(CATEGORIES_QUERY_KEY, (list = []) =>
-      list.map((c) => (c.id === category.id ? { ...c, status } : c))
-    );
-    toast.success(`${category.name}: ${status}`);
+  const toggleCategoryStatus = async (category) => {
+    const nextStatus = category.status === 'Active' ? 'Inactive' : 'Active';
+    try {
+      await updateCategoryApi(category.id, { ...category, status: nextStatus });
+      await invalidate();
+      toast.success(`${category.name}: ${nextStatus}`);
+      return true;
+    } catch (err) {
+      toast.error(err.message || 'Failed to update status');
+    }
   };
 
   return {

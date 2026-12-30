@@ -1,63 +1,86 @@
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bold, Eye, Italic, Link2, List, Pencil, Plus, RotateCcw, Search, Trash2, Underline, Undo2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Badge from '../../components/Badge';
 import DataTable from '../../components/DataTable';
+import Loader from '../../components/Loader';
 import Modal from '../../components/Modal';
 import useDebounce from '../../hooks/useDebounce';
-
-const INITIAL_PAGES = [
-  { id: 1, title: 'About Us', slug: 'about-us', content: 'Private Job helps you find jobs and track applications across top employers and industries in India.', status: 'Active' },
-  { id: 2, title: 'Privacy Policy', slug: 'privacy-policy', content: 'Learn how we collect, use and protect your personal information when you use Private Job.\n\n1. Information we collect\n• Your name, phone number and email address.\n• Your CV when a job requires one.\n\n2. How we use your information\nWe use your details to process applications and verify subscription payments.\n\n3. Your choices\nYou can update your profile in the app.', status: 'Active' },
-  { id: 3, title: 'Terms & Conditions', slug: 'terms-conditions', content: 'Read the terms and conditions for using Private Job, including account, job application and service rules.', status: 'Active' },
-  { id: 4, title: 'Refund Policy', slug: 'refund-policy', content: 'Know when you can request a refund for paid subscriptions and how the refund process works.', status: 'Active' },
-  { id: 5, title: 'Cancellation Policy', slug: 'cancellation-policy', content: 'Learn how to cancel your subscription on Private Job and what happens to your access after cancellation.', status: 'Active' },
-  { id: 6, title: 'Disclaimer', slug: 'disclaimer', content: 'This website provides job listings and career information for general guidance only.', status: 'Active' },
-  { id: 7, title: 'Contact Us', slug: 'contact-us', content: 'Get in touch with the Private Job team for job-related queries, support or feedback.', status: 'Active' },
-  { id: 8, title: 'Help & Support', slug: 'help-support', content: 'Find answers to common questions, get help with your account, applications and other Private Job services.', status: 'Active' },
-];
+import { createPolicyApi, getPolicies, updatePolicyApi } from '../../services/adminModulesService';
+import { NO_DATA } from '../../utils/formatters';
 
 export default function CmsPage() {
-  const [pages, setPages] = useState(INITIAL_PAGES);
+  const action = usePendingAction();
+  const queryClient = useQueryClient();
+  const { data: pages = [], isLoading, isError } = useQuery({
+    queryKey: ['policies'],
+    queryFn: getPolicies,
+    retry: false,
+  });
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [viewPage, setViewPage] = useState(null);
   const [editModal, setEditModal] = useState({ open: false, editing: null });
-  const [form, setForm] = useState({ title: '', slug: '', status: 'Active', content: '' });
+  const [form, setForm] = useState({ title: '', titleHi: '', contentHi: '', slug: '', status: 'Active', content: '' });
   const debouncedQ = useDebounce(q, 250);
 
   const rows = pages.filter(
     (p) => p.title.toLowerCase().includes(debouncedQ.toLowerCase()) && (!statusFilter || p.status === statusFilter)
   );
 
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['policies'] });
+
   const openAdd = () => {
-    setForm({ title: '', slug: '', status: 'Active', content: '' });
+    setForm({ title: '', titleHi: '', contentHi: '', slug: '', status: 'Active', content: '' });
     setEditModal({ open: true, editing: null });
   };
 
   const openEdit = (p) => {
-    setForm({ title: p.title, slug: p.slug, status: p.status, content: p.content });
+    setForm({
+      titleHi: p.titleHi,
+      contentHi: p.contentHi,
+      title: p.title === NO_DATA ? '' : p.title,
+      slug: p.slug === NO_DATA ? '' : p.slug,
+      status: p.status === 'Inactive' ? 'Inactive' : 'Active',
+      content: p.content === NO_DATA ? '' : p.content,
+    });
     setEditModal({ open: true, editing: p });
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return;
     const slug = form.slug.trim() || form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    if (editModal.editing) {
-      setPages((prev) => prev.map((p) => (p.id === editModal.editing.id ? { ...p, ...form, slug } : p)));
-      toast.success('Page updated');
-    } else {
-      setPages((prev) => [...prev, { id: prev.length + 1, ...form, slug }]);
-      toast.success('Page added');
+    const payload = {
+      slug,
+      title_en: form.title,
+      title_hi: form.titleHi,
+      content_en: form.content,
+      content_hi: form.contentHi,
+      status: form.status.toLowerCase(),
+    };
+    try {
+      if (editModal.editing) {
+        await updatePolicyApi(editModal.editing.id, payload);
+      } else {
+        await createPolicyApi(payload);
+      }
+      await invalidate();
+      toast.success(editModal.editing ? 'Page updated' : 'Page added');
+      setEditModal({ open: false, editing: null });
+    } catch (err) {
+      toast.error(err.message || 'Failed to save page');
     }
-    setEditModal({ open: false, editing: null });
   };
 
   const handleDelete = (p) => {
-    setPages((prev) => prev.filter((item) => item.id !== p.id));
-    toast.success(`${p.title} deleted`);
+    toast(`Disable "${p.title}" via status toggle`);
   };
+
+  if (isLoading) return <Loader label="Loading CMS pages…" />;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -84,7 +107,8 @@ export default function CmsPage() {
       </div>
 
       <DataTable
-        rows={rows}
+        rows={isError ? [] : rows}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => String(r.id).padStart(2, '0') },
           { label: 'Page Title', render: (r) => <b>{r.title}</b> },
@@ -103,9 +127,9 @@ export default function CmsPage() {
           },
         ]}
       />
-      <p className="text-xs text-muted sm:text-sm">Showing 1–{rows.length} of {pages.length} pages</p>
+      <p className="text-xs text-muted sm:text-sm">Showing {rows.length} of {pages.length} pages</p>
 
-      <Modal open={Boolean(viewPage)} onClose={() => setViewPage(null)} title="View Page Content" maxWidth="max-w-xl">
+      <Modal busy={action.pending} open={Boolean(viewPage)} onClose={() => setViewPage(null)} title="View Page Content" maxWidth="max-w-xl">
         {viewPage && (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-3 rounded-lg bg-page/70 p-3 text-sm">
@@ -115,8 +139,16 @@ export default function CmsPage() {
             </div>
             <div className="whitespace-pre-line rounded-xl border border-line bg-white p-4 text-sm leading-relaxed text-neutral-800">
               {viewPage.content}
+              {viewPage.titleHi && <h3 className="mt-4 font-bold">{viewPage.titleHi}</h3>}
+              {viewPage.contentHi}
             </div>
-            <div className="flex justify-end gap-2 border-t border-line pt-3">
+            <label className="block text-sm font-semibold">Hindi title
+            <input value={form.titleHi} onChange={e => setForm({ ...form, titleHi: e.target.value })} className="mt-1 w-full rounded-lg border border-line p-3" />
+          </label>
+          <label className="block text-sm font-semibold">Hindi content
+            <textarea rows={5} value={form.contentHi} onChange={e => setForm({ ...form, contentHi: e.target.value })} className="mt-1 w-full rounded-lg border border-line p-3" />
+          </label>
+          <div className="flex justify-end gap-2 border-t border-line pt-3">
               <button type="button" onClick={() => setViewPage(null)} className="btn cursor-pointer">Close</button>
               <button
                 type="button"
@@ -134,8 +166,8 @@ export default function CmsPage() {
         )}
       </Modal>
 
-      <Modal open={editModal.open} onClose={() => setEditModal({ open: false, editing: null })} title={editModal.editing ? 'Edit Page' : 'Add New Page'} maxWidth="max-w-2xl">
-        <form onSubmit={handleSave} className="space-y-4">
+      <Modal busy={action.pending} open={editModal.open} onClose={() => setEditModal({ open: false, editing: null })} title={editModal.editing ? 'Edit Page' : 'Add New Page'} maxWidth="max-w-2xl">
+        <form onSubmit={action.submit(handleSave)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block text-sm font-semibold">
               Page Title
@@ -167,9 +199,15 @@ export default function CmsPage() {
               <textarea required rows={7} value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} className="w-full p-3 text-sm outline-none" />
             </div>
           </div>
+          <label className="block text-sm font-semibold">Hindi title
+            <input value={form.titleHi} onChange={e => setForm({ ...form, titleHi: e.target.value })} className="mt-1 w-full rounded-lg border border-line p-3" />
+          </label>
+          <label className="block text-sm font-semibold">Hindi content
+            <textarea rows={5} value={form.contentHi} onChange={e => setForm({ ...form, contentHi: e.target.value })} className="mt-1 w-full rounded-lg border border-line p-3" />
+          </label>
           <div className="flex justify-end gap-2 border-t border-line pt-3">
             <button type="button" onClick={() => setEditModal({ open: false, editing: null })} className="btn cursor-pointer">Cancel</button>
-            <button type="submit" className="btn btn-solid cursor-pointer">Save Changes</button>
+            <ActionButton pending={action.pending} label="Saving…" type="submit" className="btn btn-solid cursor-pointer">Save Changes</ActionButton>
           </div>
         </form>
       </Modal>

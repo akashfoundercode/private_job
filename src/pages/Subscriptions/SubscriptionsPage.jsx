@@ -1,30 +1,44 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Search, RotateCcw } from 'lucide-react';
 import DataTable from '../../components/DataTable';
 import Badge from '../../components/Badge';
+import Loader from '../../components/Loader';
 import Pagination from '../../components/Pagination';
 import useDebounce from '../../hooks/useDebounce';
 import usePagination from '../../hooks/usePagination';
-
-const SUBSCRIPTIONS = [
-  { id: 1, user: 'Rahul Kumar', mobile: '98XXXX3210', plan: 'Monthly Plan', amount: '₹99', start: '29 Dec 2026', expiry: '28 Jan 2027', status: 'Active' },
-  { id: 2, user: 'Amit Verma', mobile: '99XXXX6734', plan: 'Yearly Plan', amount: '₹499', start: '27 Dec 2026', expiry: '27 Dec 2027', status: 'Active' },
-  { id: 3, user: 'Ravi Gupta', mobile: '88XXXX2456', plan: '3 Months Plan', amount: '₹199', start: '25 Dec 2026', expiry: '25 Mar 2027', status: 'Active' },
-  { id: 4, user: 'Anjali Das', mobile: '91XXXX1345', plan: 'Monthly Plan', amount: '₹99', start: '24 Dec 2026', expiry: '23 Jan 2027', status: 'Active' },
-  { id: 5, user: 'Meera Reddy', mobile: '92XXXX3344', plan: 'Yearly Plan', amount: '₹499', start: '18 Dec 2026', expiry: '18 Dec 2027', status: 'Inactive' },
-];
+import { getPayments } from '../../services/adminModulesService';
+import { formatDate, NO_DATA } from '../../utils/formatters';
 
 export default function SubscriptionsPage() {
+  const { data: payments = [], isLoading, isError } = useQuery({
+    queryKey: ['payments'],
+    queryFn: () => getPayments(),
+    retry: false,
+  });
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 250);
-  const rows = SUBSCRIPTIONS.filter((s) => `${s.user} ${s.mobile} ${s.plan}`.toLowerCase().includes(debouncedQ.toLowerCase()));
+
+  const subscriptions = payments.filter(p => p.status === 'Approved').map(p => ({
+    ...p,
+    start: formatDate(p.startsAt),
+    expiry: formatDate(p.expiresAt),
+    status: !p.startsAt ? 'Approved' : Date.parse(p.startsAt) > Date.now() ? 'Upcoming'
+      : p.expiresAt && Date.parse(p.expiresAt) <= Date.now() ? 'Expired' : 'Active',
+  }));
+
+  const rows = subscriptions.filter((s) =>
+    `${s.user} ${s.mobile} ${s.plan}`.toLowerCase().includes(debouncedQ.toLowerCase())
+  );
   const { page, totalPages, totalItems, startIndex, endIndex, paginatedItems, setPage } = usePagination(rows, 10);
+
+  if (isLoading) return <Loader label="Loading subscriptions…" />;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
       <div className="flex items-center gap-2.5">
         <h2 className="text-xl font-bold tracking-tight text-neutral-900 sm:text-2xl">Subscriptions</h2>
-        <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-bold sm:text-sm">{SUBSCRIPTIONS.length}</span>
+        <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-bold sm:text-sm">{subscriptions.length}</span>
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-line/70 bg-page/70 p-3 sm:flex-row">
         <div className="relative flex-1">
@@ -41,7 +55,8 @@ export default function SubscriptionsPage() {
         </button>
       </div>
       <DataTable
-        rows={paginatedItems}
+        rows={isError ? [] : paginatedItems}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => `${r.id}.` },
           { label: 'User', render: (r) => <b>{r.user}</b> },

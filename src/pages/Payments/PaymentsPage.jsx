@@ -1,23 +1,43 @@
+import { useSearchParams } from 'react-router-dom';
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
 import { Fragment, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image as ImageIcon, RotateCcw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Badge from '../../components/Badge';
+import Loader from '../../components/Loader';
 import Pagination from '../../components/Pagination';
 import useDebounce from '../../hooks/useDebounce';
 import usePagination from '../../hooks/usePagination';
-
-const INITIAL_PAYMENTS = [
-  { id: 1, user: 'Rahul Kumar', mobile: '98XXXX3210', plan: 'Monthly', amount: '₹99', utr: '629482716035', submittedOn: '29 Dec 2026', status: 'Approved', reason: '' },
-  { id: 2, user: 'Priya Singh', mobile: '87XXXX4512', plan: 'Quarterly', amount: '₹199', utr: '629482716053', submittedOn: '29 Dec 2026', status: 'Rejected', reason: 'UTR does not match the payment screenshot.' },
-  { id: 3, user: 'Amit Verma', mobile: '99XXXX6734', plan: 'Yearly', amount: '₹499', utr: '629482716081', submittedOn: '30 Dec 2026', status: 'Pending', reason: '' },
-  { id: 4, user: 'Neha Sharma', mobile: '76XXXX1290', plan: 'Monthly', amount: '₹99', utr: '629482716096', submittedOn: '30 Dec 2026', status: 'Pending', reason: '' },
-];
+import Modal from '../../components/Modal';
+import { getPayment, getPayments, updatePaymentStatusApi } from '../../services/adminModulesService';
+import { formatDateTime, NO_DATA } from '../../utils/formatters';
 
 const getInitials = (name = '') =>
   name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
 export default function PaymentsPage() {
-  const [payments, setPayments] = useState(INITIAL_PAYMENTS);
+  const action = usePendingAction();
+  const queryClient = useQueryClient();
+  const { data: payments = [], isLoading, isError } = useQuery({
+    queryKey: ['payments'],
+    queryFn: () => getPayments(),
+    retry: false,
+  });
+  const [params, setParams] = useSearchParams();
+  const selectedId = params.get('review');
+  const openReview = (id) => {
+    setActiveAction(null);
+    setRejectReason('');
+    setParams(id == null ? {} : { review: String(id) }, { replace: true });
+  };
+  const { data: details, isFetching: loadingDetails, refetch: reloadDetails, isError: detailError } = useQuery({
+    queryKey: ['payments', selectedId],
+    queryFn: () => getPayment(selectedId),
+    enabled: Boolean(selectedId),
+    retry: false,
+  });
   const [q, setQ] = useState('');
   const [planFilter, setPlanFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -34,28 +54,79 @@ export default function PaymentsPage() {
 
   const { page, totalPages, totalItems, startIndex, endIndex, paginatedItems, setPage } = usePagination(rows, 10);
 
-  const confirmApprove = (id) => {
-    setPayments((prev) => prev.map((p) => (p.id === id ? { ...p, status: 'Approved', reason: '' } : p)));
-    setActiveAction(null);
-    toast.success('Payment approved');
-  };
-
-  const confirmReject = (id) => {
-    if (!rejectReason.trim()) {
-      toast.error('Please enter rejection reason');
+  const verify = async (payment, status) => {
+    const note = status === 'approved' ? 'Payment verified' : rejectReason.trim();
+    try {
+      await updatePaymentStatusApi(payment.id, status, note);
+    } catch (error) {
+      toast.error(error.message || 'Could not update payment');
       return;
     }
-    setPayments((prev) => prev.map((p) => (p.id === id ? { ...p, status: 'Rejected', reason: rejectReason.trim() } : p)));
+
+    const updated = status === 'approved' ? 'Approved' : 'Rejected';
+    queryClient.setQueryData(['payments'], rows => rows?.map(row =>
+      String(row.id) === String(payment.id) ? { ...row, status: updated, reason: note } : row
+    ));
     setActiveAction(null);
     setRejectReason('');
-    toast.success('Payment rejected');
+    if (selectedId) openReview(null);
+    toast.success(`Payment ${status}`);
+    await Promise.all(['payments', 'users', 'dashboard'].map(key =>
+      queryClient.invalidateQueries({ queryKey: [key] })
+    ));
   };
+
+  const decisions = (payment) => (
+    <div className="flex items-center gap-2">
+      {['approve', 'reject'].map(type => (
+        <button key={type} type="button" disabled={action.pending}
+          onClick={() => { setActiveAction({ id: payment.id, type }); setRejectReason(''); }}
+          className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${
+            type === 'approve' ? 'border-success/40 bg-success-light text-success hover:bg-success hover:text-white'
+              : 'border-danger/40 bg-danger-light text-danger hover:bg-danger hover:text-white'
+          }`}>
+          {type === 'approve' ? 'Approve' : 'Reject'}
+        </button>
+      ))}
+    </div>
+  );
+
+  const confirmation = (payment) => {
+    const approve = activeAction.type === 'approve';
+    return (
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-lg p-3 ${approve ? 'bg-success-light' : 'bg-danger-light'}`}>
+        {approve ? (
+          <p className="text-sm font-semibold text-success">Approve {payment.amount} for {payment.user} · {payment.plan}?</p>
+        ) : (
+          <label className="min-w-48 flex-1 text-xs font-bold text-danger">
+            Rejection reason *
+            <input required disabled={action.pending} value={rejectReason} onChange={e => setRejectReason(e.target.value)}
+              placeholder="Enter rejection reason" className="mt-1 h-10 w-full rounded-md border border-line bg-white px-3 text-sm font-normal text-neutral-900" />
+          </label>
+        )}
+        <div className="flex gap-2">
+          <button type="button" disabled={action.pending} onClick={() => setActiveAction(null)}
+            className="cursor-pointer rounded-md border border-line bg-white px-3 py-2 text-xs font-semibold">Cancel</button>
+          <ActionButton type="button" pending={action.pending} label={approve ? 'Approving…' : 'Rejecting…'}
+            disabled={!approve && !rejectReason.trim()}
+            onClick={() => action.run(() => verify(payment, approve ? 'approved' : 'rejected'))}
+            className={`cursor-pointer rounded-md px-3 py-2 text-xs font-bold text-white disabled:opacity-60 ${approve ? 'bg-success' : 'bg-danger'}`}>
+            {approve ? 'Confirm Approval' : 'Confirm Rejection'}
+          </ActionButton>
+        </div>
+      </div>
+    );
+  };
+
+  if (isLoading && !selectedId) return <Loader label="Loading payment requests…" />;
+
+  const displayRows = isError ? [] : paginatedItems;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
       <div className="flex items-center gap-2.5">
-        <h2 className="text-xl font-bold tracking-tight text-neutral-900 sm:text-2xl">Payment Requests</h2>
-        <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-bold sm:text-sm">{payments.length}</span>
+        <h2 className="text-xl font-bold tracking-tight text-neutral-900 sm:text-2xl">Payment Verification</h2>
+        <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-bold sm:text-sm">{rows.length}</span>
       </div>
 
       <div className="flex flex-col gap-3 rounded-xl border border-line/70 bg-page/70 p-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -65,9 +136,7 @@ export default function PaymentsPage() {
         </div>
         <select className="h-10 rounded-lg border border-line bg-white px-3 text-sm font-medium" value={planFilter} onChange={(e) => { setPlanFilter(e.target.value); setPage(1); }}>
           <option value="">All Plans</option>
-          <option value="Monthly">Monthly</option>
-          <option value="Quarterly">Quarterly</option>
-          <option value="Yearly">Yearly</option>
+          {[...new Set(payments.map(p => p.plan))].map(plan => <option key={plan}>{plan}</option>)}
         </select>
         <select className="h-10 rounded-lg border border-line bg-white px-3 text-sm font-medium" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
           <option value="">All Statuses</option>
@@ -90,10 +159,10 @@ export default function PaymentsPage() {
             </tr>
           </thead>
           <tbody>
-            {paginatedItems.map((r) => (
+            {displayRows.map((r, index) => (
               <Fragment key={r.id}>
                 <tr className="border-t border-line">
-                  <td className="p-3.5 text-sm font-medium">{r.id}.</td>
+                  <td className="p-3.5 text-sm font-medium">{startIndex + index}.</td>
                   <td className="p-3.5">
                     <div className="flex items-center gap-2.5">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary-light text-xs font-bold text-primary">
@@ -109,33 +178,15 @@ export default function PaymentsPage() {
                   <td className="p-3.5 text-sm font-bold">{r.amount}</td>
                   <td className="p-3.5 text-sm font-medium">{r.utr}</td>
                   <td className="p-3.5 text-sm">
-                    <button type="button" onClick={() => toast(`Viewing screenshot for UTR ${r.utr}`)} className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-primary hover:underline">
+                    <button type="button" disabled={action.pending} onClick={() => openReview(r.id)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-primary hover:underline">
                       <ImageIcon size={16} /> View
                     </button>
                   </td>
                   <td className="p-3.5 text-sm font-medium whitespace-nowrap">{r.submittedOn}</td>
                   <td className="p-3.5"><Badge value={r.status} /></td>
                   <td className="p-3.5">
-                    {r.status === 'Pending' ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setActiveAction({ id: r.id, type: 'approve' })}
-                          className="cursor-pointer rounded-md border border-success/40 bg-success-light px-3 py-1 text-xs font-bold text-success hover:bg-success hover:text-white"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setActiveAction({ id: r.id, type: 'reject' }); setRejectReason(''); }}
-                          className="cursor-pointer rounded-md border border-danger/40 bg-danger-light px-3 py-1 text-xs font-bold text-danger hover:bg-danger hover:text-white"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-muted">-</span>
-                    )}
+                    {r.status === 'Pending' ? decisions(r) : <span className="text-muted">—</span>}
                   </td>
                 </tr>
                 {r.status === 'Rejected' && r.reason && (
@@ -145,45 +196,57 @@ export default function PaymentsPage() {
                     </td>
                   </tr>
                 )}
-                {activeAction?.id === r.id && activeAction.type === 'approve' && (
-                  <tr className="bg-success-light/60">
-                    <td colSpan={9} className="px-4 py-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-success">Approve {r.amount} for {r.user}?</span>
-                        <div className="flex gap-2">
-                          <button type="button" onClick={() => setActiveAction(null)} className="cursor-pointer rounded-md border border-line bg-white px-3 py-1 text-xs font-semibold">Cancel</button>
-                          <button type="button" onClick={() => confirmApprove(r.id)} className="cursor-pointer rounded-md bg-success px-3 py-1 text-xs font-bold text-white">Confirm Approval</button>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-                {activeAction?.id === r.id && activeAction.type === 'reject' && (
-                  <tr className="bg-danger-light/60">
-                    <td colSpan={9} className="px-4 py-3">
-                      <div className="space-y-2">
-                        <p className="text-xs font-bold text-danger">Reject Reason *</p>
-                        <div className="flex flex-col gap-2 sm:flex-row">
-                          <input
-                            value={rejectReason}
-                            onChange={(e) => setRejectReason(e.target.value)}
-                            placeholder="Payment screenshot is unclear. Please upload a clear image."
-                            className="h-9 flex-1 rounded-md border border-line bg-white px-3 text-sm"
-                          />
-                          <div className="flex gap-2">
-                            <button type="button" onClick={() => setActiveAction(null)} className="cursor-pointer rounded-md border border-line bg-white px-3 py-1 text-xs font-semibold">Cancel</button>
-                            <button type="button" onClick={() => confirmReject(r.id)} className="cursor-pointer rounded-md bg-danger px-3 py-1 text-xs font-bold text-white">Confirm Rejection</button>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
+                {!selectedId && r.status === 'Pending' && activeAction?.id === r.id && (
+                  <tr><td colSpan={9} className="px-4 py-2">{confirmation(r)}</td></tr>
                 )}
               </Fragment>
             ))}
+            {!displayRows.length && (
+              <tr>
+                <td colSpan={9} className="p-6 text-center text-muted">{isError ? 'Could not load payments.' : NO_DATA}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
+      <Modal busy={action.pending} open={Boolean(selectedId)} onClose={() => openReview(null)}
+        title="Payment Verification" maxWidth="max-w-3xl">
+        {loadingDetails ? <Loader label="Loading payment…" /> : detailError ? (
+          <div role="alert">Could not load payment. <button className="font-semibold text-primary" onClick={() => reloadDetails()}>Retry</button></div>
+        ) : details && (
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="rounded-xl border border-line bg-page p-3">
+              <h3 className="mb-2 text-sm font-bold">Payment screenshot</h3>
+              {details.screenshotUrl ? (
+                <a href={details.screenshotUrl} target="_blank" rel="noreferrer" className="block text-center text-xs font-semibold text-primary">
+                  <img src={details.screenshotUrl} alt="Payment screenshot" className="mb-3 max-h-96 w-full rounded-lg object-contain" />
+                  Open full size ↗
+                </a>
+              ) : <p className="text-sm text-muted">No screenshot available</p>}
+            </div>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <strong className="text-2xl">{details.amount}</strong>
+                <Badge value={details.status} />
+              </div>
+              <dl className="divide-y divide-line text-sm">
+                {Object.entries({
+                  User: details.user, Mobile: details.mobile, Plan: details.plan,
+                  'UTR number': details.utr, 'Submitted on': details.submittedAt,
+                  ...(details.verifiedAt && { 'Reviewed on': formatDateTime(details.verifiedAt) }),
+                }).map(([label, value]) => (
+                  <div key={label} className="flex justify-between gap-3 py-2">
+                    <dt className="shrink-0 text-muted">{label}</dt>
+                    <dd className="break-all text-right font-semibold">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {details.reason && <p className="break-words text-sm"><b>{details.status === 'Rejected' ? 'Rejection reason' : 'Admin note'}</b> · {details.reason}</p>}
+              {details.status === 'Pending' && (activeAction?.id === details.id ? confirmation(details) : decisions(details))}
+            </div>
+          </div>
+        )}
+      </Modal>
       <Pagination page={page} totalPages={totalPages} totalItems={totalItems} startIndex={startIndex} endIndex={endIndex} onPageChange={setPage} itemLabel="payment requests" />
     </section>
   );

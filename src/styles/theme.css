@@ -297,3 +297,7 @@ body {
   transform-origin: 100px 100px;
   animation: pj-seq-ring 2.8s ease-out infinite;
 }
+button[aria-busy="true"] {
+  cursor: wait;
+  opacity: 0.8;
+}

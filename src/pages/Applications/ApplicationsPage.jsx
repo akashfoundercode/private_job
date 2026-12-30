@@ -1,11 +1,17 @@
+import usePendingAction from '../../hooks/usePendingAction';
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Eye, FileText, RotateCcw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import DataTable from '../../components/DataTable';
+import Loader from '../../components/Loader';
 import Modal from '../../components/Modal';
 import Pagination from '../../components/Pagination';
 import useDebounce from '../../hooks/useDebounce';
 import usePagination from '../../hooks/usePagination';
+import { getApplication, getApplications, updateApplicationStatusApi } from '../../services/adminModulesService';
+import useJobs from '../../hooks/useJobs';
+import { NO_DATA } from '../../utils/formatters';
 
 const STATUS_OPTIONS = [
   'Applied',
@@ -27,26 +33,42 @@ const STATUS_PILL = {
   Applied: 'bg-head text-neutral-700',
 };
 
-const INITIAL_APPS = [
-  { id: 1, name: 'Rahul Kumar', mobile: '98XXXX3210', email: 'rahul@example.com', job: 'Flutter Developer', company: 'Binmo Tech', category: 'IT & Software', salary: '₹6-10 LPA', experience: '2-4 Years', jobType: 'Full Time', date: '29 Dec 2026', hasCv: true, cvFile: 'Rahul_Kumar_CV.pdf', status: 'Shortlisted' },
-  { id: 2, name: 'Priya Singh', mobile: '87XXXX4512', email: 'priya@example.com', job: 'Sales Executive', company: 'Bright Sales', category: 'Sales', salary: '₹3-5 LPA', experience: '1-3 Years', jobType: 'Full Time', date: '29 Dec 2026', hasCv: false, cvFile: '', status: 'Under Review' },
-  { id: 3, name: 'Amit Verma', mobile: '99XXXX6734', email: 'amit@example.com', job: 'Accountant', company: 'FinEdge', category: 'Banking & Finance', salary: '₹4-6 LPA', experience: '2-5 Years', jobType: 'Full Time', date: '28 Dec 2026', hasCv: true, cvFile: 'Amit_Verma_CV.pdf', status: 'Applied' },
-  { id: 4, name: 'Neha Sharma', mobile: '76XXXX1290', email: 'neha@example.com', job: 'React Developer', company: 'CodeAxis', category: 'IT & Software', salary: '₹5-9 LPA', experience: '2-4 Years', jobType: 'Remote', date: '28 Dec 2026', hasCv: true, cvFile: 'Neha_Sharma_CV.pdf', status: 'Interview Scheduled' },
-  { id: 5, name: 'Ravi Gupta', mobile: '88XXXX2456', email: 'ravi@example.com', job: 'Support Executive', company: 'HelpDesk', category: 'Customer Support', salary: '₹2-4 LPA', experience: '0-2 Years', jobType: 'Full Time', date: '27 Dec 2026', hasCv: false, cvFile: '', status: 'Rejected' },
-  { id: 6, name: 'Anjali Das', mobile: '91XXXX1345', email: 'anjali@example.com', job: 'Teacher', company: 'LearnHub', category: 'Education', salary: '₹3-6 LPA', experience: '1-4 Years', jobType: 'Part Time', date: '26 Dec 2026', hasCv: true, cvFile: 'Anjali_Das_CV.pdf', status: 'Selected' },
-];
-
 const getInitials = (name = '') =>
   name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
 export default function ApplicationsPage() {
-  const [apps, setApps] = useState(INITIAL_APPS);
+  const action = usePendingAction();
+  const queryClient = useQueryClient();
+  const { data: applications = [], isLoading, isError } = useQuery({
+    queryKey: ['applications'],
+    queryFn: () => getApplications(),
+    retry: false,
+  });
+  const { jobs } = useJobs();
+  const byId = new Map(jobs.map(job => [job.id, job]));
+  const apps = applications.map(app => {
+    const job = byId.get(app.jobId);
+    return job ? { ...app, category: job.category, salary: job.salary, experience: job.experience } : app;
+  });
   const [filters, setFilters] = useState({ q: '', job: '', category: '', status: '' });
-  const [viewApp, setViewApp] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const { data: detail, isError: detailError } = useQuery({
+    queryKey: ['applications', selected?.id],
+    queryFn: () => getApplication(selected.id),
+    enabled: selected?.id != null,
+    retry: false,
+  });
+  const selectedJob = byId.get(selected?.jobId);
+  const viewApp = selected && {
+    ...selected,
+    ...(selectedJob && { category: selectedJob.category, salary: selectedJob.salary, experience: selectedJob.experience }),
+    ...Object.fromEntries(Object.entries(detail ?? {}).filter(([, value]) => value != null && value !== NO_DATA && value !== '')),
+    hasCv: Boolean(detail?.cvUrl || selected.cvUrl),
+  };
   const debouncedQ = useDebounce(filters.q, 250);
 
-  const jobsList = [...new Set(apps.map((a) => a.job))];
-  const categoriesList = [...new Set(apps.map((a) => a.category))];
+  const jobsList = [...new Set(apps.map((a) => a.job).filter((v) => v && v !== NO_DATA))];
+  const categoriesList = [...new Set(apps.map((a) => a.category).filter((v) => v && v !== NO_DATA))];
 
   const rows = apps.filter(
     (a) =>
@@ -63,11 +85,18 @@ export default function ApplicationsPage() {
     setPage(1);
   };
 
-  const updateStatus = (id, nextStatus) => {
-    setApps((prev) => prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)));
-    if (viewApp?.id === id) setViewApp((prev) => ({ ...prev, status: nextStatus }));
-    toast.success(`Status updated to ${nextStatus}`);
+  const updateStatus = async (id, nextStatus) => {
+    try {
+      await updateApplicationStatusApi(id, nextStatus);
+      await queryClient.invalidateQueries({ queryKey: ['applications'] });
+      if (viewApp?.id === id) setSelected((prev) => ({ ...prev, status: nextStatus }));
+      toast.success(`Status updated to ${nextStatus}`);
+    } catch (err) {
+      toast.error(err.message || 'Failed to update status');
+    }
   };
+
+  if (isLoading) return <Loader label="Loading applications…" />;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -98,7 +127,7 @@ export default function ApplicationsPage() {
         </select>
         <select className="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm font-medium sm:w-auto" value={filters.status} onChange={setFilter('status')}>
           <option value="">All Statuses</option>
-          {STATUS_OPTIONS.map((s) => <option key={s}>{s}</option>)}
+          {[...new Set([...STATUS_OPTIONS, ...apps.map(a => a.status)])].map((s) => <option key={s}>{s}</option>)}
         </select>
         <button
           type="button"
@@ -110,7 +139,8 @@ export default function ApplicationsPage() {
       </div>
 
       <DataTable
-        rows={paginatedItems}
+        rows={isError ? [] : paginatedItems}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => `${r.id}.` },
           {
@@ -133,15 +163,15 @@ export default function ApplicationsPage() {
             render: (r) =>
               r.hasCv ? (
                 <div className="flex items-center gap-2 text-primary">
-                  <button type="button" aria-label="View CV" onClick={() => toast(`Previewing ${r.cvFile}`)} className="cursor-pointer hover:opacity-75">
+                  <a aria-label="View CV" href={r.cvUrl} target="_blank" rel="noreferrer" className="cursor-pointer hover:opacity-75">
                     <Eye size={16} />
-                  </button>
-                  <button type="button" aria-label="Download CV" onClick={() => toast.success(`Downloading ${r.cvFile}`)} className="cursor-pointer hover:opacity-75">
+                  </a>
+                  <a aria-label="Download CV" download={r.cvFile} href={r.cvUrl} target="_blank" rel="noreferrer" className="cursor-pointer hover:opacity-75">
                     <Download size={16} />
-                  </button>
+                  </a>
                 </div>
               ) : (
-                <span className="italic text-muted">Not Required</span>
+                <span className="italic text-muted">{r.cvRequired === 'No' ? 'Not required' : 'Not attached'}</span>
               ),
           },
           {
@@ -149,9 +179,11 @@ export default function ApplicationsPage() {
             render: (r) => (
               <select
                 value={r.status}
-                onChange={(e) => updateStatus(r.id, e.target.value)}
+                disabled={action.pending}
+                onChange={(e) => action.run(() => updateStatus(r.id, e.target.value), 'Updating status…')}
                 className={`cursor-pointer rounded-full px-3 py-1 text-xs font-bold outline-none ${STATUS_PILL[r.status] || 'bg-head'}`}
               >
+                {!STATUS_OPTIONS.includes(r.status) && <option disabled value={r.status}>{r.status}</option>}
                 {STATUS_OPTIONS.map((s) => (
                   <option key={s} value={s} className="bg-white text-neutral-900">{s}</option>
                 ))}
@@ -164,7 +196,7 @@ export default function ApplicationsPage() {
               <button
                 type="button"
                 aria-label={`View ${r.name} application`}
-                onClick={() => setViewApp(r)}
+                onClick={() => setSelected(r)}
                 className="cursor-pointer rounded-lg bg-primary-light/70 p-2 text-primary transition hover:bg-primary hover:text-white"
               >
                 <Eye size={16} />
@@ -175,7 +207,8 @@ export default function ApplicationsPage() {
       />
       <Pagination page={page} totalPages={totalPages} totalItems={totalItems} startIndex={startIndex} endIndex={endIndex} onPageChange={setPage} itemLabel="applications" />
 
-      <Modal open={Boolean(viewApp)} onClose={() => setViewApp(null)} title="Application Details" maxWidth="max-w-4xl">
+      <Modal busy={action.pending} open={Boolean(viewApp)} onClose={() => setSelected(null)} title="Application Details" maxWidth="max-w-4xl">
+        {detailError && <p role="alert">Could not load full details. Showing list data.</p>}
         {viewApp && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="space-y-4 lg:col-span-7">
@@ -190,6 +223,20 @@ export default function ApplicationsPage() {
                 <div className="space-y-2 border-t border-line/70 pt-3 text-sm">
                   <div className="flex justify-between"><span className="font-semibold text-neutral-700">Mobile Number</span><span>{viewApp.mobile}</span></div>
                   <div className="flex justify-between"><span className="font-semibold text-neutral-700">Email Address</span><span>{viewApp.email}</span></div>
+                  {Object.entries({
+                    'Applied by': viewApp.appliedBy, 'Applying for': viewApp.applyFor, Age: viewApp.age,
+                    Gender: viewApp.gender, Qualification: viewApp.qualification, English: viewApp.english,
+                    'Has experience': viewApp.experienced,
+                  }).map(([label, value]) => (
+                    <div key={label} className="flex justify-between gap-3"><b>{label}</b><span>{value}</span></div>
+                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    {viewApp.photos.map((src, index) => (
+                      <a key={src} href={src} target="_blank" rel="noreferrer">
+                        <img src={src} className="h-16 w-16 rounded object-cover" alt={`Applicant photo ${index + 1}`} />
+                      </a>
+                    ))}
+                  </div>
                   <div className="flex justify-between"><span className="font-semibold text-neutral-700">Applied Date</span><span>{viewApp.date}</span></div>
                 </div>
                 {viewApp.hasCv && (
@@ -200,12 +247,12 @@ export default function ApplicationsPage() {
                       <span>{viewApp.cvFile}</span>
                     </div>
                     <div className="flex gap-2">
-                      <button type="button" onClick={() => toast(`Previewing ${viewApp.cvFile}`)} className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-semibold text-primary">
+                      <a href={viewApp.cvUrl} target="_blank" rel="noreferrer" className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-semibold text-primary">
                         <Eye size={13} /> View CV
-                      </button>
-                      <button type="button" onClick={() => toast.success(`Downloading ${viewApp.cvFile}`)} className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-semibold text-primary">
+                      </a>
+                      <a download={viewApp.cvFile} href={viewApp.cvUrl} target="_blank" rel="noreferrer" className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-semibold text-primary">
                         <Download size={13} /> Download
-                      </button>
+                      </a>
                     </div>
                   </div>
                 )}
@@ -220,20 +267,24 @@ export default function ApplicationsPage() {
                   <div className="flex justify-between"><span className="font-semibold text-neutral-700">Salary</span><span>{viewApp.salary}</span></div>
                   <div className="flex justify-between"><span className="font-semibold text-neutral-700">Experience</span><span>{viewApp.experience}</span></div>
                   <div className="flex justify-between"><span className="font-semibold text-neutral-700">Job Type</span><span>{viewApp.jobType}</span></div>
-                  <div className="flex justify-between"><span className="font-semibold text-neutral-700">CV Required</span><span>{viewApp.hasCv ? 'Yes' : 'No'}</span></div>
+                  <div className="flex justify-between"><span className="font-semibold text-neutral-700">CV Required</span><span>{viewApp.cvRequired}</span></div>
                 </div>
               </div>
             </div>
 
             <div className="rounded-xl border border-line bg-white p-4 shadow-xs lg:col-span-5">
               <h4 className="text-base font-bold text-neutral-900">Application Status</h4>
+              <p className="text-sm">{viewApp.status} {viewApp.note}</p>
+              {viewApp.history.map((entry, index) => (
+                <p className="mt-2 text-xs" key={index}>{entry.date} · {entry.status} {entry.note}</p>
+              ))}
               <p className="mt-2 text-xs font-semibold text-muted">Update Status</p>
               <div className="mt-2 space-y-1 rounded-xl border border-line p-2">
                 {STATUS_OPTIONS.map((opt) => (
                   <button
                     key={opt}
                     type="button"
-                    onClick={() => updateStatus(viewApp.id, opt)}
+                    disabled={action.pending} onClick={() => action.run(() => updateStatus(viewApp.id, opt), 'Updating status…')}
                     className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-semibold transition ${
                       viewApp.status === opt
                         ? 'bg-primary-light text-primary'

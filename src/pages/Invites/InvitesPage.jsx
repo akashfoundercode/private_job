@@ -1,42 +1,47 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { RotateCcw, Search } from 'lucide-react';
 import DataTable from '../../components/DataTable';
+import Loader from '../../components/Loader';
 import Pagination from '../../components/Pagination';
 import useDebounce from '../../hooks/useDebounce';
 import usePagination from '../../hooks/usePagination';
-
-const INVITES = [
-  { id: 1, invitedBy: 'Rahul Kumar', userMobile: '98XXXX3210', contactName: 'Priya Singh', contactNumber: '87XXXX4512', invitedDate: '30 Dec 2026' },
-  { id: 2, invitedBy: 'Rahul Kumar', userMobile: '98XXXX3210', contactName: 'Amit Verma', contactNumber: '99XXXX6734', invitedDate: '30 Dec 2026' },
-  { id: 3, invitedBy: 'Neha Sharma', userMobile: '76XXXX1290', contactName: 'Riya Kapoor', contactNumber: '95XXXX5341', invitedDate: '30 Dec 2026' },
-  { id: 4, invitedBy: 'Ravi Gupta', userMobile: '88XXXX2456', contactName: 'Suman Yadav', contactNumber: '79XXXX3165', invitedDate: '30 Dec 2026' },
-  { id: 5, invitedBy: 'Anjali Das', userMobile: '91XXXX1345', contactName: 'Vijay Kumar', contactNumber: '84XXXX6712', invitedDate: '29 Dec 2026' },
-  { id: 6, invitedBy: 'Rahul Kumar', userMobile: '98XXXX3210', contactName: 'Ravi Gupta', contactNumber: '88XXXX2456', invitedDate: '29 Dec 2026' },
-  { id: 7, invitedBy: 'Karan Shah', userMobile: '97XXXX8123', contactName: 'Mohit Jain', contactNumber: '72XXXX5183', invitedDate: '29 Dec 2026' },
-  { id: 8, invitedBy: 'Sneha Roy', userMobile: '86XXXX5678', contactName: 'Pooja Patel', contactNumber: '78XXXX2684', invitedDate: '29 Dec 2026' },
-];
+import { getInvites } from '../../services/userService';
+import useUsers from '../../hooks/useUsers';
+import { NO_DATA } from '../../utils/formatters';
 
 const getInitials = (name = '') =>
   name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
 export default function InvitesPage() {
+  const { users, isLoading: loadingUsers, isError: usersError } = useUsers();
+  const { data: invites = [], isLoading, isError: invitesError } = useQuery({
+    queryKey: ['people', users.map(user => user.id)],
+    queryFn: ({ signal }) => getInvites(users, signal),
+    enabled: users.length > 0,
+    staleTime: 60000,
+    retry: false,
+  });
   const [q, setQ] = useState('');
   const [invitedByFilter, setInvitedByFilter] = useState('');
   const debouncedQ = useDebounce(q, 250);
 
-  const referrers = [...new Set(INVITES.map((i) => i.invitedBy))];
-  const rows = INVITES.filter(
+  const referrers = [...new Set(invites.map((i) => i.invitedBy).filter((v) => v && v !== NO_DATA))];
+  const rows = invites.filter(
     (i) =>
       `${i.invitedBy} ${i.userMobile} ${i.contactName} ${i.contactNumber}`.toLowerCase().includes(debouncedQ.toLowerCase()) &&
       (!invitedByFilter || i.invitedBy === invitedByFilter)
   );
   const { page, totalPages, totalItems, startIndex, endIndex, paginatedItems, setPage } = usePagination(rows, 10);
 
+  const isError = usersError || invitesError;
+  if (loadingUsers || isLoading) return <Loader label="Loading invited people…" />;
+
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
       <div className="flex items-center gap-2.5">
         <h2 className="text-xl font-bold tracking-tight text-neutral-900 sm:text-2xl">Total Invited People</h2>
-        <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-bold sm:text-sm">{INVITES.length}</span>
+        <span className="rounded-full bg-accent-light px-3 py-0.5 text-xs font-bold sm:text-sm">{invites.length}</span>
       </div>
       <div className="flex flex-col gap-3 rounded-xl border border-line/70 bg-page/70 p-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -61,7 +66,8 @@ export default function InvitesPage() {
         </button>
       </div>
       <DataTable
-        rows={paginatedItems}
+        rows={isError ? [] : paginatedItems}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => `${r.id}.` },
           {

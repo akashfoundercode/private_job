@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   Eye, Ban, LockOpen, Crown, Download, Image as ImageIcon,
   ShieldAlert, Search, RotateCcw,
@@ -12,6 +15,9 @@ import Pagination from '../../components/Pagination';
 import useUsers from '../../hooks/useUsers';
 import useDebounce from '../../hooks/useDebounce';
 import usePagination from '../../hooks/usePagination';
+import { getUserById } from '../../services/userService';
+import { getApplications } from '../../services/adminModulesService';
+import { NO_DATA } from '../../utils/formatters';
 
 const INITIAL_FILTERS = { q: '', plan: '', status: '' };
 
@@ -31,6 +37,10 @@ const DetailRow = ({ label, value, last }) => (
 );
 
 const ProgressBar = ({ label, remaining, total }) => {
+  if (total === 'Unlimited') return <DetailRow label={label} value={total} />;
+  if (remaining == null || total == null || remaining === NO_DATA || total === NO_DATA) {
+    return <DetailRow label={label} value={total != null && total !== NO_DATA ? `Limit: ${total}` : remaining ?? NO_DATA} />;
+  }
   const pct = total > 0 ? Math.min(100, Math.round((remaining / total) * 100)) : 0;
   return (
     <div className="space-y-1.5">
@@ -46,6 +56,8 @@ const ProgressBar = ({ label, remaining, total }) => {
 };
 
 export default function UsersPage() {
+  const action = usePendingAction();
+  const { id: routeUserId } = useParams();
   const { users, isLoading, isError, toggleUserStatus } = useUsers();
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [viewUser, setViewUser] = useState(null);
@@ -85,9 +97,51 @@ export default function UsersPage() {
     </select>
   );
 
-  const handleConfirmToggle = () => {
+  const openViewUser = async (user) => {
+    setProfileTab('jobs');
+    setViewUser(user);
+    try {
+      const full = await getUserById(user.id);
+      const allApps = full.appliedJobsProvided ? [] : await getApplications({ user_id: user.id }).catch(() => []);
+      const matchedApps = allApps
+        .filter((a) => String(a.userId) === String(user.id))
+        .map((a) => ({
+          id: a.id,
+          title: a.job,
+          company: a.company,
+          appliedDate: a.date,
+          hasCv: a.hasCv,
+          cvUrl: a.cvUrl,
+          status: a.status,
+        }));
+
+      setViewUser(current => String(current?.id) !== String(user.id) ? current : ({
+        ...user,
+        ...Object.fromEntries(Object.entries(full).filter(([, value]) => value !== NO_DATA && value !== '-')),
+        name: full.name && full.name !== NO_DATA ? full.name : user.name,
+        username: full.username && full.username !== NO_DATA ? full.username : user.username,
+        mobile: full.mobile && full.mobile !== NO_DATA ? full.mobile : user.mobile,
+        email: full.email && full.email !== NO_DATA ? full.email : user.email,
+        profileImg: full.profileImg || user.profileImg,
+        plan: full.plan && full.plan !== NO_DATA ? full.plan : user.plan,
+        expiryDate: full.expiryDate && full.expiryDate !== '-' ? full.expiryDate : user.expiryDate,
+        status: full.status && full.status !== 'No data' ? full.status : user.status,
+        appliedJobs: full.appliedJobs?.length ? full.appliedJobs : matchedApps,
+      }));
+    } catch {
+      toast.error('Could not load full profile');
+    }
+  };
+
+  useEffect(() => {
+    if (!routeUserId) return;
+    const found = users.find((u) => String(u.id) === String(routeUserId));
+    openViewUser(found || { id: Number(routeUserId) || routeUserId, name: NO_DATA, username: NO_DATA, mobile: NO_DATA, email: NO_DATA, dob: NO_DATA, date: NO_DATA, plan: NO_DATA, planPrice: NO_DATA, startDate: '-', expiryDate: '-', status: 'No data', appliedJobs: [], paymentHistory: [], invitedPeople: [] });
+  }, [routeUserId]);
+
+  const handleConfirmToggle = async () => {
     if (!confirmUser) return;
-    toggleUserStatus(confirmUser);
+    if (!await toggleUserStatus(confirmUser)) return;
     if (viewUser?.id === confirmUser.id) {
       setViewUser({
         ...viewUser,
@@ -103,9 +157,13 @@ export default function UsersPage() {
       label: 'Profile',
       render: (u) => (
         <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-sidebar text-xs font-bold text-white ring-2 ring-primary-light">
-            {getInitials(u.name)}
-          </span>
+          {u.profileImg ? (
+            <img src={u.profileImg} alt={u.name} className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-primary-light" />
+          ) : (
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-sidebar text-xs font-bold text-white ring-2 ring-primary-light">
+              {getInitials(u.name)}
+            </span>
+          )}
           <div className="min-w-0">
             <p className="whitespace-nowrap font-bold text-neutral-900">{u.name}</p>
             <p className="text-xs text-muted">{u.email}</p>
@@ -114,7 +172,7 @@ export default function UsersPage() {
       ),
     },
     { label: 'Mobile Number', key: 'mobile' },
-    { label: 'Subscription', key: 'plan' },
+    { label: 'Subscription', render: u => u.plan === NO_DATA ? 'No subscription' : u.plan },
     { label: 'Applied Jobs', key: 'jobs' },
     { label: 'Registered On', key: 'date' },
     { label: 'Status', render: (u) => <Badge value={u.status} /> },
@@ -126,10 +184,7 @@ export default function UsersPage() {
             type="button"
             aria-label={`View ${u.name}`}
             className="cursor-pointer rounded-lg bg-primary-light/70 p-2 text-primary transition hover:bg-primary hover:text-white"
-            onClick={() => {
-              setViewUser(u);
-              setProfileTab('jobs');
-            }}
+            onClick={() => openViewUser(u)}
           >
             <Eye size={16} />
           </button>
@@ -151,7 +206,8 @@ export default function UsersPage() {
   ];
 
   if (isLoading) return <Loader label="Loading users…" />;
-  if (isError) return <p className="card text-danger">Failed to load users.</p>;
+
+  const tableRows = isError ? [] : paginatedItems;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -174,7 +230,7 @@ export default function UsersPage() {
             onChange={set('q')}
           />
         </div>
-        {select('plan', 'All Subscriptions', ['Free', 'Monthly', '3 Months', 'Yearly'])}
+        {select('plan', 'All Subscriptions', [...new Set(users.map(u => u.plan).filter(plan => plan !== NO_DATA))])}
         {select('status', 'All Statuses', ['Active', 'Blocked'])}
         <button
           type="button"
@@ -188,7 +244,7 @@ export default function UsersPage() {
         </button>
       </div>
 
-      <DataTable columns={columns} rows={paginatedItems} />
+      <DataTable columns={columns} rows={tableRows} emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA} />
       <Pagination
         page={page}
         totalPages={totalPages}
@@ -200,6 +256,7 @@ export default function UsersPage() {
       />
 
       <Modal
+        busy={action.pending}
         open={Boolean(viewUser)}
         onClose={() => setViewUser(null)}
         title="User Profile"
@@ -226,9 +283,13 @@ export default function UsersPage() {
                 </div>
 
                 <div className="mt-4 flex items-center gap-3.5 pb-3">
-                  <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-sidebar text-lg font-bold text-white ring-4 ring-primary-light">
-                    {getInitials(viewUser.name)}
-                  </span>
+                  {viewUser.profileImg ? (
+                    <img src={viewUser.profileImg} alt={viewUser.name} className="h-14 w-14 shrink-0 rounded-full object-cover ring-4 ring-primary-light" />
+                  ) : (
+                    <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-sidebar text-lg font-bold text-white ring-4 ring-primary-light">
+                      {getInitials(viewUser.name)}
+                    </span>
+                  )}
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-lg font-bold text-neutral-900">{viewUser.name}</span>
                     <Badge value={viewUser.status} />
@@ -249,11 +310,12 @@ export default function UsersPage() {
                 <div className="mt-4 flex items-center justify-between rounded-lg bg-accent-light px-4 py-3">
                   <div className="flex items-center gap-2.5">
                     <Crown size={20} className="text-primary" />
-                    <span className="text-base font-bold text-neutral-900">{viewUser.plan} Plan</span>
+                    <span className="text-base font-bold text-neutral-900">{viewUser.plan === NO_DATA ? 'No subscription' : viewUser.plan}</span>
                   </div>
                   <span className="text-lg font-extrabold text-neutral-900">{viewUser.planPrice}</span>
                 </div>
 
+                {viewUser.plan !== NO_DATA && <>
                 <div className="mt-4 grid grid-cols-2 border-b border-line/80 pb-4">
                   <div className="border-r border-line/80 pr-4">
                     <p className="text-xs font-semibold text-neutral-700">Start Date</p>
@@ -266,17 +328,19 @@ export default function UsersPage() {
                 </div>
 
                 <div className="mt-4 space-y-4">
+                  {viewUser.allottedJobs != null && <DetailRow label="Allotted Jobs" value={viewUser.allottedJobs} />}
                   <ProgressBar
                     label="Job Views"
                     remaining={viewUser.viewsRemaining}
-                    total={viewUser.viewsTotal}
+                    total={viewUser.unlimitedViews ? 'Unlimited' : viewUser.viewsTotal}
                   />
                   <ProgressBar
                     label="Job Applications"
                     remaining={viewUser.appsRemaining}
-                    total={viewUser.appsTotal}
+                    total={viewUser.unlimitedApply ? 'Unlimited' : viewUser.appsTotal}
                   />
                 </div>
+                </>}
               </div>
             </div>
 
@@ -315,7 +379,10 @@ export default function UsersPage() {
                         j.hasCv ? (
                           <button
                             type="button"
-                            onClick={() => toast.success(`Downloading CV for ${j.title}`)}
+                            onClick={() => {
+                              if (j.cvUrl) window.open(j.cvUrl, '_blank', 'noopener,noreferrer');
+                              else toast.error('CV unavailable');
+                            }}
                             className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-primary hover:underline"
                           >
                             <Download size={15} /> Download
@@ -340,15 +407,19 @@ export default function UsersPage() {
                       { label: 'UTR', key: 'utr' },
                       {
                         label: 'Screenshot',
-                        render: (p) => (
-                          <button
-                            type="button"
-                            onClick={() => toast(`Viewing screenshot for UTR ${p.utr}`)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-primary hover:underline"
-                          >
-                            <ImageIcon size={16} /> View
-                          </button>
-                        ),
+                        render: (p) =>
+                          p.screenshotUrl ? (
+                            <a
+                              href={p.screenshotUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
+                            >
+                              <ImageIcon size={16} /> View
+                            </a>
+                          ) : (
+                            <span className="text-muted">{NO_DATA}</span>
+                          ),
                       },
                       { label: 'Submitted On', key: 'submittedOn' },
                       { label: 'Status', render: (p) => <Badge value={p.status} /> },
@@ -388,6 +459,7 @@ export default function UsersPage() {
       </Modal>
 
       <Modal
+        busy={action.pending}
         open={Boolean(confirmUser)}
         onClose={() => setConfirmUser(null)}
         title={confirmUser?.status === 'Active' ? 'Block User Account' : 'Unblock User Account'}
@@ -434,9 +506,9 @@ export default function UsersPage() {
               >
                 Cancel
               </button>
-              <button
+              <ActionButton pending={action.pending} label="Updating…"
                 type="button"
-                onClick={handleConfirmToggle}
+                onClick={() => action.run(handleConfirmToggle)}
                 className={`h-10 cursor-pointer rounded-lg px-5 text-sm font-semibold text-white shadow-md transition ${
                   confirmUser.status === 'Active'
                     ? 'bg-danger shadow-danger/25 hover:opacity-90'
@@ -444,7 +516,7 @@ export default function UsersPage() {
                 }`}
               >
                 {confirmUser.status === 'Active' ? 'Yes, Block User' : 'Yes, Unblock User'}
-              </button>
+              </ActionButton>
             </div>
           </div>
         )}

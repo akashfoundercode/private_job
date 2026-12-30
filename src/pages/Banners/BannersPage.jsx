@@ -1,47 +1,77 @@
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Badge from '../../components/Badge';
 import DataTable from '../../components/DataTable';
+import Loader from '../../components/Loader';
 import Modal from '../../components/Modal';
-
-const INITIAL_BANNERS = [
-  { id: 1, title: 'Unlock More Jobs', subtitle: 'Upgrade Now', gradient: 'from-[#800020] to-[#b3002d]', image: '', redirectType: 'Subscription', redirectLink: 'Subscription', order: 1, status: 'Active' },
-  { id: 2, title: 'Tech Careers', subtitle: 'Flutter & React', gradient: 'from-[#1e3a8a] to-[#3b82f6]', image: '', redirectType: 'Job Details', redirectLink: 'Flutter Developer', order: 2, status: 'Active' },
-  { id: 3, title: 'Resume Tips', subtitle: 'CV Guide', gradient: 'from-[#d97706] to-[#f59e0b]', image: '', redirectType: 'External Link', redirectLink: 'https://example.com/tips', order: 3, status: 'Active' },
-  { id: 4, title: 'Freshers', subtitle: 'Jobs for Freshers', gradient: 'from-[#0f766e] to-[#14b8a6]', image: '', redirectType: 'None', redirectLink: 'None', order: 4, status: 'Inactive' },
-];
+import { createSliderApi, deleteSliderApi, getSliders, updateSliderApi } from '../../services/adminModulesService';
+import { NO_DATA } from '../../utils/formatters';
 
 const EMPTY_FORM = { title: '', image: '', redirectType: 'External Link', redirectLink: '', order: 1, status: 'Active' };
 
 export default function BannersPage() {
-  const [banners, setBanners] = useState(INITIAL_BANNERS);
+  const action = usePendingAction();
+  const queryClient = useQueryClient();
+  const { data: banners = [], isLoading, isError } = useQuery({
+    queryKey: ['sliders'],
+    queryFn: () => getSliders(),
+    retry: false,
+  });
   const [modal, setModal] = useState({ open: false, editing: null });
+  const [imageFile, setImageFile] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
 
-  const toggle = (id) => {
-    setBanners((prev) => prev.map((b) => (b.id === id ? { ...b, status: b.status === 'Active' ? 'Inactive' : 'Active' } : b)));
-    toast.success('Banner status updated');
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['sliders'] });
+
+  const toggle = async (banner) => {
+    const fd = new FormData();
+    fd.append('status', banner.status === 'Active' ? 'inactive' : 'active');
+    try {
+      await updateSliderApi(banner.id, fd);
+      await invalidate();
+      toast.success('Banner status updated');
+    } catch (err) {
+      toast.error(err.message || 'Failed to update banner');
+    }
   };
 
-  const remove = (id) => {
-    setBanners((prev) => prev.filter((b) => b.id !== id));
-    toast.success('Banner deleted');
+  const remove = async (id) => {
+    try {
+      await deleteSliderApi(id);
+      await invalidate();
+      toast.success('Banner deleted');
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete banner');
+    }
   };
 
   const openAdd = () => {
+    setImageFile(null);
     setForm({ ...EMPTY_FORM, order: banners.length + 1 });
     setModal({ open: true, editing: null });
   };
 
   const openEdit = (b) => {
-    setForm({ title: b.title, image: b.image, redirectType: b.redirectType, redirectLink: b.redirectLink, order: b.order, status: b.status });
+    setImageFile(null);
+    setForm({
+      title: b.title === NO_DATA ? '' : b.title,
+      image: b.image,
+      redirectType: b.redirectType,
+      redirectLink: b.redirectLink === NO_DATA ? '' : b.redirectLink,
+      order: b.order,
+      status: b.status === 'Inactive' ? 'Inactive' : 'Active',
+    });
     setModal({ open: true, editing: b });
   };
 
   const handleImageUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setImageFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') setForm((prev) => ({ ...prev, image: reader.result }));
@@ -49,18 +79,31 @@ export default function BannersPage() {
     reader.readAsDataURL(file);
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return;
-    if (modal.editing) {
-      setBanners((prev) => prev.map((b) => (b.id === modal.editing.id ? { ...b, ...form } : b)));
-      toast.success('Banner updated');
-    } else {
-      setBanners((prev) => [...prev, { id: prev.length + 1, subtitle: 'Home Banner', gradient: 'from-sidebar to-primary', ...form }]);
-      toast.success('Banner added');
+    const fd = new FormData();
+    fd.append('title', form.title);
+    fd.append('link_url', form.redirectLink || '');
+    fd.append('sort_order', String(form.order || 1));
+    fd.append('status', form.status.toLowerCase());
+    if (imageFile) fd.append('image', imageFile);
+
+    try {
+      if (modal.editing) {
+        await updateSliderApi(modal.editing.id, fd);
+      } else {
+        await createSliderApi(fd);
+      }
+      await invalidate();
+      toast.success(modal.editing ? 'Banner updated' : 'Banner added');
+      setModal({ open: false, editing: null });
+    } catch (err) {
+      toast.error(err.message || 'Failed to save banner');
     }
-    setModal({ open: false, editing: null });
   };
+
+  if (isLoading) return <Loader label="Loading banners…" />;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -75,7 +118,8 @@ export default function BannersPage() {
       </div>
 
       <DataTable
-        rows={banners}
+        rows={isError ? [] : banners}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => `${r.id}.` },
           {
@@ -84,7 +128,7 @@ export default function BannersPage() {
               r.image ? (
                 <img src={r.image} alt={r.title} className="h-14 w-32 rounded-lg border border-line object-cover" />
               ) : (
-                <div className={`flex h-14 w-32 items-center justify-center rounded-lg bg-gradient-to-r ${r.gradient} px-2 text-center text-xs font-bold text-white shadow-xs`}>
+                <div className="flex h-14 w-32 items-center justify-center rounded-lg bg-gradient-to-r from-sidebar to-primary px-2 text-center text-xs font-bold text-white shadow-xs">
                   {r.title}
                 </div>
               ),
@@ -93,15 +137,12 @@ export default function BannersPage() {
           {
             label: 'Redirect Link',
             render: (r) =>
-              r.redirectType === 'External Link' ? (
+              r.redirectLink && r.redirectLink !== NO_DATA ? (
                 <span className="inline-flex items-center gap-1 text-sm font-medium text-primary">
                   {r.redirectLink} <ExternalLink size={13} />
                 </span>
               ) : (
-                <div>
-                  <p className="text-sm font-medium text-neutral-900">{r.redirectLink}</p>
-                  {r.redirectType === 'Job Details' && <p className="text-xs text-muted">Job Details</p>}
-                </div>
+                <span className="text-muted">{NO_DATA}</span>
               ),
           },
           { label: 'Display Order', render: (r) => <span className="font-semibold">{r.order}</span> },
@@ -115,7 +156,7 @@ export default function BannersPage() {
                     type="button"
                     role="switch"
                     aria-checked={active}
-                    onClick={() => toggle(r.id)}
+                    disabled={action.pending} onClick={() => action.run(() => toggle(r), 'Updating banner…')}
                     className={`relative inline-flex h-6 w-11 cursor-pointer items-center rounded-full transition-colors ${active ? 'bg-success' : 'bg-neutral-300'}`}
                   >
                     <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${active ? 'translate-x-6' : 'translate-x-1'}`} />
@@ -130,16 +171,16 @@ export default function BannersPage() {
             render: (r) => (
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => openEdit(r)} className="cursor-pointer rounded-lg bg-primary-light/70 p-2 text-primary hover:bg-primary hover:text-white"><Pencil size={16} /></button>
-                <button type="button" onClick={() => remove(r.id)} className="cursor-pointer rounded-lg bg-danger-light/80 p-2 text-danger hover:bg-danger hover:text-white"><Trash2 size={16} /></button>
+                <button type="button" disabled={action.pending} onClick={() => action.run(() => remove(r.id), 'Deleting banner…')} className="cursor-pointer rounded-lg bg-danger-light/80 p-2 text-danger hover:bg-danger hover:text-white"><Trash2 size={16} /></button>
               </div>
             ),
           },
         ]}
       />
-      <p className="text-xs text-muted sm:text-sm">Showing 1–{banners.length} of {banners.length} banners</p>
+      <p className="text-xs text-muted sm:text-sm">Showing {banners.length} banners</p>
 
-      <Modal open={modal.open} onClose={() => setModal({ open: false, editing: null })} title={modal.editing ? 'Edit Banner' : 'Add Banner'}>
-        <form onSubmit={handleSave} className="space-y-4">
+      <Modal busy={action.pending} open={modal.open} onClose={() => setModal({ open: false, editing: null })} title={modal.editing ? 'Edit Banner' : 'Add Banner'}>
+        <form onSubmit={action.submit(handleSave)} className="space-y-4">
           <label className="block text-sm font-semibold">
             Banner Title
             <input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Resume Tips" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
@@ -161,17 +202,8 @@ export default function BannersPage() {
             </div>
           </div>
           <label className="block text-sm font-semibold">
-            Redirect Type
-            <select value={form.redirectType} onChange={(e) => setForm({ ...form, redirectType: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal">
-              <option>External Link</option>
-              <option>Subscription</option>
-              <option>Job Details</option>
-              <option>None</option>
-            </select>
-          </label>
-          <label className="block text-sm font-semibold">
             Redirect Link
-            <input value={form.redirectLink} onChange={(e) => setForm({ ...form, redirectLink: e.target.value })} placeholder="https://example.com/tips" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
+            <input value={form.redirectLink} onChange={(e) => setForm({ ...form, redirectLink: e.target.value })} placeholder="https://example.com" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
           </label>
           <div className="grid grid-cols-2 items-center gap-4">
             <label className="block text-sm font-semibold">
@@ -196,7 +228,7 @@ export default function BannersPage() {
           </div>
           <div className="flex justify-end gap-2 border-t border-line pt-3">
             <button type="button" onClick={() => setModal({ open: false, editing: null })} className="btn cursor-pointer">Cancel</button>
-            <button type="submit" className="btn btn-solid cursor-pointer">Save</button>
+            <ActionButton pending={action.pending} label="Saving…" type="submit" className="btn btn-solid cursor-pointer">Save</ActionButton>
           </div>
         </form>
       </Modal>

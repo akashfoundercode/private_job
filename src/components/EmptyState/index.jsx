@@ -1,3 +1,3 @@
-export default function EmptyState({ message = 'No results. Reset the filters to see all records.' }) {
+export default function EmptyState({ message = 'No data' }) {
   return <p className="text-center text-muted">{message}</p>;
 }

@@ -1,3 +1,5 @@
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -15,25 +17,23 @@ import Loader from '../../components/Loader';
 import Modal from '../../components/Modal';
 import Pagination from '../../components/Pagination';
 import useJobs from '../../hooks/useJobs';
+import useCategories from '../../hooks/useCategories';
 import useDebounce from '../../hooks/useDebounce';
 import usePagination from '../../hooks/usePagination';
 import { ROUTES } from '../../constants/routes';
+import { NO_DATA } from '../../utils/formatters';
 
-const CATEGORIES = [
-  'IT & Software',
-  'Sales',
-  'Customer Support',
-  'Manufacturing',
-  'Education',
-  'Banking & Finance',
-  'Healthcare',
-  'Marketing & Digital',
-  'Logistics & Delivery',
-  'Hospitality & Hotel',
-  'HR & Recruitment',
-];
+import { useQuery } from '@tanstack/react-query';
+import { getApplications } from '../../services/adminModulesService';
+import { getJobById } from '../../services/jobService';
 
-const JOB_TYPES = ['Full-Time', 'Part-Time', 'Remote', 'Internship', 'Contract'];
+const JOB_TYPES = ['Full Time', 'Part Time', 'Remote', 'Internship', 'Contract'];
+
+const jobText = (job, field, lang = 'en') => {
+  const en = job[field];
+  const hi = job[field + 'Hi'];
+  return (lang === 'hi' ? [hi, en] : [en, hi]).find(text => text && text !== NO_DATA) || NO_DATA;
+};
 
 const getInitials = (name = '') =>
   name
@@ -45,10 +45,16 @@ const getInitials = (name = '') =>
 
 const schema = z.object({
   category: z.string().min(1, 'Select category'),
+  companyHi: z.string().optional(),
+  qualificationHi: z.string().optional(),
+  workingHoursHi: z.string().optional(),
+  skillsHi: z.string().optional(),
   company: z.string().trim().min(2, 'Enter company name'),
   companyLogo: z.string().optional(),
-  salary: z.string().trim().min(2, 'Enter salary range'),
-  experience: z.string().trim().min(1, 'Enter experience'),
+  salaryMin: z.coerce.number().nonnegative(),
+  salaryMax: z.coerce.number().nonnegative(),
+  experienceMin: z.coerce.number().nonnegative(),
+  experienceMax: z.coerce.number().nonnegative(),
   jobType: z.string().min(1, 'Select job type'),
   workingHours: z.string().trim().min(2, 'Enter working hours'),
   qualification: z.string().trim().min(2, 'Enter qualification'),
@@ -69,11 +75,11 @@ const schema = z.object({
 });
 
 const EMPTY_JOB = {
-  category: CATEGORIES[0],
+  category: '',
   company: '',
   companyLogo: '',
-  salary: '',
-  experience: '',
+  salaryMin: '', salaryMax: '',
+  experienceMin: '', experienceMax: '',
   jobType: JOB_TYPES[0],
   workingHours: '9:30 AM - 6:30 PM',
   qualification: '',
@@ -114,16 +120,29 @@ const compactAreaClass =
   'mt-1 w-full rounded-lg border border-line bg-white p-2 text-xs font-normal transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15 sm:text-sm';
 
 export default function JobsPage() {
+  const action = usePendingAction();
   const navigate = useNavigate();
-  const { jobs, isLoading, isError, addJob, updateJob, deleteJob, toggleJobStatus } = useJobs();
+  const { jobs: jobList, isLoading, isError, addJob, updateJob, deleteJob, toggleJobStatus } = useJobs();
+  const { data: applications } = useQuery({
+    queryKey: ['applications'], queryFn: () => getApplications(), retry: false,
+  });
+  const counts = new Map();
+  applications?.forEach(app => counts.set(app.jobId, (counts.get(app.jobId) ?? 0) + 1));
+  const jobs = jobList.map(job => ({
+    ...job, applications: applications ? counts.get(job.id) ?? 0 : job.applications,
+  }));
+  const { categories: apiCategories } = useCategories();
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [viewJob, setViewJob] = useState(null);
   const [viewLang, setViewLang] = useState('en');
   const [formModal, setFormModal] = useState({ open: false, editing: null });
+  const [logoFile, setLogoFile] = useState(null);
   const [contentLang, setContentLang] = useState('en');
   const [skillInput, setSkillInput] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const debouncedQuery = useDebounce(filters.q, 250);
+
+  const categoryOptions = apiCategories;
 
   const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
@@ -139,8 +158,11 @@ export default function JobsPage() {
   const isEnComplete = enValues.every((v) => String(v || '').trim().length > 0);
   const isHiComplete = hiValues.every((v) => String(v || '').trim().length > 0);
 
-  const rows = jobs.filter((j) =>
-    `${j.title} ${j.company}`.toLowerCase().includes(debouncedQuery.toLowerCase()) &&
+  const rows = jobs.map(job => job.category !== NO_DATA ? job : {
+    ...job,
+    category: categoryOptions.find(c => String(c.id) === String(job.categoryId))?.name ?? NO_DATA,
+  }).filter((j) =>
+    `${jobText(j, 'title')} ${jobText(j, 'company')} ${j.titleHi} ${j.companyHi}`.toLowerCase().includes(debouncedQuery.toLowerCase()) &&
     (!filters.category || j.category === filters.category) &&
     (!filters.jobType || j.jobType === filters.jobType) &&
     (!filters.status || j.status === filters.status)
@@ -162,16 +184,29 @@ export default function JobsPage() {
   };
 
   const openAddModal = () => {
-    reset(EMPTY_JOB);
+    setLogoFile(null);
+    reset({ ...EMPTY_JOB, category: String(categoryOptions[0]?.id ?? '') });
     setSkillInput('');
     setContentLang('en');
     setFormModal({ open: true, editing: null });
   };
 
+  const loadJob = async (row, open) => {
+    try {
+      const job = await getJobById(row.id);
+      open({ ...row, ...Object.fromEntries(Object.entries(job).filter(([, value]) => value !== NO_DATA && value !== '')), id: row.id });
+    } catch (error) {
+      toast.error(error.message);
+    }
+  };
+
   const openEditModal = (job) => {
+    setLogoFile(null);
     reset({
       ...EMPTY_JOB,
-      ...job,
+      ...Object.fromEntries(Object.entries(job).map(([key, value]) => [key, value === NO_DATA ? '' : value])),
+      category: String(job.categoryId || categoryOptions.find(c => c.name === job.category)?.id || ''),
+      lastDate: job.rawLastDate.slice(0, 10),
       skills: Array.isArray(job.skills) ? job.skills : [],
     });
     setSkillInput('');
@@ -186,6 +221,7 @@ export default function JobsPage() {
       toast.error('Logo must be under 2 MB');
       return;
     }
+    setLogoFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -206,12 +242,13 @@ export default function JobsPage() {
     setValue('skills', skills.filter((s) => s !== skill), { shouldValidate: true });
   };
 
-  const onSubmit = (values) => {
-    if (formModal.editing) {
-      updateJob(formModal.editing.id, values);
-    } else {
-      addJob(values);
+  const onSubmit = async (values) => {
+    if (values.salaryMin > values.salaryMax || values.experienceMin > values.experienceMax) {
+      return toast.error('Minimum cannot exceed maximum');
     }
+    const payload = { ...values, categoryId: values.category, logoFile };
+    const saved = formModal.editing ? await updateJob(formModal.editing.id, payload) : await addJob(payload);
+    if (!saved) return;
     setFormModal({ open: false, editing: null });
   };
 
@@ -227,9 +264,9 @@ export default function JobsPage() {
     }
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    deleteJob(deleteTarget);
+    if (!await deleteJob(deleteTarget)) return;
     setDeleteTarget(null);
   };
 
@@ -253,17 +290,17 @@ export default function JobsPage() {
           {j.companyLogo ? (
             <img
               src={j.companyLogo}
-              alt={j.company}
+              alt={jobText(j, 'company')}
               className="h-10 w-10 shrink-0 rounded-xl border border-line object-cover"
             />
           ) : (
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-light text-xs font-extrabold text-primary ring-1 ring-primary/15">
-              {getInitials(j.company)}
+              {getInitials(jobText(j, 'company'))}
             </span>
           )}
           <div className="min-w-0">
-            <p className="whitespace-nowrap font-bold text-neutral-900">{j.title}</p>
-            <p className="text-xs font-medium text-muted">{j.company} • {j.jobType}</p>
+            <p className="whitespace-nowrap font-bold text-neutral-900">{jobText(j, 'title')}</p>
+            <p className="text-xs font-medium text-muted">{jobText(j, 'company')} • {j.jobType}</p>
           </div>
         </div>
       ),
@@ -294,8 +331,8 @@ export default function JobsPage() {
               type="button"
               role="switch"
               aria-checked={isActive}
-              aria-label={`Toggle ${j.title} status`}
-              onClick={() => toggleJobStatus(j)}
+              aria-label={`Toggle ${jobText(j, 'title')} status`}
+              disabled={action.pending} onClick={() => action.run(() => toggleJobStatus(j), 'Updating job…')}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
                 isActive ? 'bg-success' : 'bg-neutral-300'
               }`}
@@ -317,10 +354,10 @@ export default function JobsPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            aria-label={`View ${j.title}`}
+            aria-label={`View ${jobText(j, 'title')}`}
             onClick={() => {
               setViewLang('en');
-              setViewJob(j);
+              action.run(() => loadJob(j, setViewJob), 'Loading job…');
             }}
             className="cursor-pointer rounded-lg bg-info-light/80 p-2 text-info transition hover:bg-info hover:text-white"
           >
@@ -328,15 +365,15 @@ export default function JobsPage() {
           </button>
           <button
             type="button"
-            aria-label={`Edit ${j.title}`}
-            onClick={() => openEditModal(j)}
+            aria-label={`Edit ${jobText(j, 'title')}`}
+            disabled={action.pending} onClick={() => action.run(() => loadJob(j, openEditModal), 'Loading job…')}
             className="cursor-pointer rounded-lg bg-primary-light/70 p-2 text-primary transition hover:bg-primary hover:text-white"
           >
             <Pencil size={16} />
           </button>
           <button
             type="button"
-            aria-label={`Delete ${j.title}`}
+            aria-label={`Delete ${jobText(j, 'title')}`}
             onClick={() => setDeleteTarget(j)}
             className="cursor-pointer rounded-lg bg-danger-light/80 p-2 text-danger transition hover:bg-danger hover:text-white"
           >
@@ -348,7 +385,6 @@ export default function JobsPage() {
   ];
 
   if (isLoading) return <Loader label="Loading jobs…" />;
-  if (isError) return <p className="card text-danger">Failed to load jobs.</p>;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -378,7 +414,7 @@ export default function JobsPage() {
             onChange={setFilter('q')}
           />
         </div>
-        {selectFilter('category', 'All Categories', CATEGORIES)}
+        {selectFilter('category', 'All Categories', categoryOptions.map(c => c.name))}
         {selectFilter('jobType', 'All Job Types', JOB_TYPES)}
         {selectFilter('status', 'All Statuses', ['Active', 'Inactive'])}
         <button
@@ -393,7 +429,7 @@ export default function JobsPage() {
         </button>
       </div>
 
-      <DataTable columns={columns} rows={paginatedItems} emptyMessage="No jobs found. Reset filters to see all records." />
+      <DataTable columns={columns} rows={isError ? [] : paginatedItems} emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA} />
       <Pagination
         page={page}
         totalPages={totalPages}
@@ -405,6 +441,7 @@ export default function JobsPage() {
       />
 
       <Modal
+        busy={action.pending}
         open={Boolean(viewJob)}
         onClose={() => setViewJob(null)}
         title="Job Details"
@@ -418,7 +455,7 @@ export default function JobsPage() {
                 {viewJob.companyLogo ? (
                   <img
                     src={viewJob.companyLogo}
-                    alt={viewJob.company}
+                    alt={jobText(viewJob, 'company', viewLang)}
                     className="h-14 w-14 shrink-0 rounded-xl border border-line bg-white object-cover shadow-xs"
                   />
                 ) : (
@@ -427,8 +464,8 @@ export default function JobsPage() {
                   </span>
                 )}
                 <div>
-                  <h4 className="text-xl font-bold text-neutral-900">{viewJob.title}</h4>
-                  <p className="text-sm font-medium text-muted">{viewJob.company}</p>
+                  <h4 className="text-xl font-bold text-neutral-900">{jobText(viewJob, 'title', viewLang)}</h4>
+                  <p className="text-sm font-medium text-muted">{jobText(viewJob, 'company', viewLang)}</p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <Badge value={viewJob.status} />
                     <span className="rounded-full bg-primary-light px-2.5 py-0.5 text-xs font-semibold text-primary">
@@ -477,7 +514,7 @@ export default function JobsPage() {
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold uppercase text-muted">Experience</p>
-                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.experience || '2-4 Years'}</p>
+                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.experience || NO_DATA}</p>
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold uppercase text-muted">Job Type</p>
@@ -485,15 +522,15 @@ export default function JobsPage() {
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold uppercase text-muted">Working Hours</p>
-                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.workingHours || '9:30 AM - 6:30 PM'}</p>
+                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{jobText(viewJob, 'workingHours', viewLang)}</p>
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold uppercase text-muted">Posted Date</p>
-                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.postedDate || '20 Dec 2026'}</p>
+                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.postedDate || NO_DATA}</p>
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold uppercase text-muted">Qualification</p>
-                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.qualification || 'B.Tech / B.E.'}</p>
+                  <p className="mt-0.5 text-sm font-bold text-neutral-900">{jobText(viewJob, 'qualification', viewLang)}</p>
                 </div>
                 <div>
                   <p className="text-[11px] font-semibold uppercase text-muted">Last Date to Apply</p>
@@ -504,11 +541,11 @@ export default function JobsPage() {
                   <p className="mt-0.5 text-sm font-bold text-neutral-900">{viewJob.cvRequired}</p>
                 </div>
               </div>
-              {viewJob.skills?.length > 0 && (
+              {(viewJob.skills?.length > 0 || Boolean(viewJob.skillsHi)) && (
                 <div className="mt-3 border-t border-line/70 pt-3">
                   <p className="mb-1.5 text-[11px] font-semibold uppercase text-muted">Required Skills</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {viewJob.skills.map((skill) => (
+                    {((viewLang === 'hi' || !viewJob.skills.length) && viewJob.skillsHi ? viewJob.skillsHi.split(',') : viewJob.skills).map((skill) => (
                       <span key={skill} className="rounded-md bg-primary-light px-2.5 py-0.5 text-xs font-bold text-primary">
                         {skill}
                       </span>
@@ -543,25 +580,25 @@ export default function JobsPage() {
                 <div className="rounded-lg bg-page/60 p-3">
                   <p className="text-xs font-bold uppercase text-muted">About Company</p>
                   <p className="mt-1 text-neutral-800">
-                    {viewLang === 'en' ? viewJob.aboutCompany : viewJob.aboutCompanyHi || viewJob.aboutCompany}
+                    {jobText(viewJob, 'aboutCompany', viewLang)}
                   </p>
                 </div>
                 <div className="rounded-lg bg-page/60 p-3">
                   <p className="text-xs font-bold uppercase text-muted">Job Description</p>
                   <p className="mt-1 text-neutral-800">
-                    {viewLang === 'en' ? viewJob.description : viewJob.descriptionHi || viewJob.description}
+                    {jobText(viewJob, 'description', viewLang)}
                   </p>
                 </div>
                 <div className="rounded-lg bg-page/60 p-3">
                   <p className="text-xs font-bold uppercase text-muted">Responsibilities</p>
                   <p className="mt-1 text-neutral-800">
-                    {viewLang === 'en' ? viewJob.responsibilities : viewJob.responsibilitiesHi || viewJob.responsibilities}
+                    {jobText(viewJob, 'responsibilities', viewLang)}
                   </p>
                 </div>
                 <div className="rounded-lg bg-page/60 p-3">
                   <p className="text-xs font-bold uppercase text-muted">Benefits</p>
                   <p className="mt-1 text-neutral-800">
-                    {viewLang === 'en' ? viewJob.benefits : viewJob.benefitsHi || viewJob.benefits}
+                    {jobText(viewJob, 'benefits', viewLang)}
                   </p>
                 </div>
               </div>
@@ -593,12 +630,13 @@ export default function JobsPage() {
       </Modal>
 
       <Modal
+        busy={action.pending}
         open={formModal.open}
         onClose={() => setFormModal({ open: false, editing: null })}
         title={formModal.editing ? 'Edit Job' : 'Add Job'}
         maxWidth="max-w-6xl"
       >
-        <form onSubmit={handleSubmit(onSubmit, onInvalid)} className="space-y-3">
+        <form onSubmit={action.submit(handleSubmit(onSubmit, onInvalid))} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {/* Left Column: Basic Information + Job Settings */}
             <div className="space-y-3 lg:col-span-4">
@@ -610,7 +648,8 @@ export default function JobsPage() {
                 <label className="block text-xs font-semibold text-neutral-800">
                   Job Category
                   <select {...register('category')} className={compactFieldClass}>
-                    {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    <option value="">Select category</option>
+                    {categoryOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </label>
 
@@ -648,17 +687,25 @@ export default function JobsPage() {
 
                 <div className="space-y-2 pt-1">
                   <div className="grid grid-cols-[105px_1fr] items-center gap-2">
-                    <span className="text-xs font-semibold text-neutral-800">Salary</span>
+                    <span className="text-xs font-semibold text-neutral-800">Salary (₹)</span>
                     <div>
-                      <input {...register('salary')} placeholder="₹6-10 LPA" className="h-9 w-full rounded-lg border border-line bg-white px-2.5 text-xs focus:border-primary focus:outline-none sm:text-sm" />
-                      {errors.salary && <span className="block text-[11px] text-danger">{errors.salary.message}</span>}
+                      <div className="flex gap-2">
+                        {['Min', 'Max'].map(bound => (
+                          <input key={bound} type="number" min="0" required aria-label={`salary ${bound}`} placeholder={bound}
+                            {...register(`salary${bound}`)} className={compactFieldClass} />
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div className="grid grid-cols-[105px_1fr] items-center gap-2">
-                    <span className="text-xs font-semibold text-neutral-800">Experience</span>
+                    <span className="text-xs font-semibold text-neutral-800">Experience (years)</span>
                     <div>
-                      <input {...register('experience')} placeholder="2-4 Years" className="h-9 w-full rounded-lg border border-line bg-white px-2.5 text-xs focus:border-primary focus:outline-none sm:text-sm" />
-                      {errors.experience && <span className="block text-[11px] text-danger">{errors.experience.message}</span>}
+                      <div className="flex gap-2">
+                        {['Min', 'Max'].map(bound => (
+                          <input key={bound} type="number" min="0" required aria-label={`experience ${bound}`} placeholder={bound}
+                            {...register(`experience${bound}`)} className={compactFieldClass} />
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div className="grid grid-cols-[105px_1fr] items-center gap-2">
@@ -687,7 +734,7 @@ export default function JobsPage() {
                     <span className="text-xs font-semibold text-neutral-800">Last Date to Apply</span>
                     <div className="relative">
                       <Calendar size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-                      <input {...register('lastDate')} placeholder="31 Jan 2027" className="h-9 w-full rounded-lg border border-line bg-white pl-8 pr-2.5 text-xs focus:border-primary focus:outline-none sm:text-sm" />
+                      <input {...register('lastDate')} type="date" className="h-9 w-full rounded-lg border border-line bg-white pl-8 pr-2.5 text-xs focus:border-primary focus:outline-none sm:text-sm" />
                       {errors.lastDate && <span className="block text-[11px] text-danger">{errors.lastDate.message}</span>}
                     </div>
                   </div>
@@ -858,6 +905,11 @@ export default function JobsPage() {
               </div>
 
               <div className={contentLang === 'hi' ? 'space-y-2.5' : 'hidden'}>
+                {Object.entries({ companyHi: 'Company', qualificationHi: 'Qualifications', workingHoursHi: 'Working hours', skillsHi: 'Skills (comma separated)' }).map(([key, label]) => (
+                  <label key={key} className="block text-xs font-semibold">{label} (Hindi)
+                    <input {...register(key)} className={compactFieldClass} />
+                  </label>
+                ))}
                 <label className="block text-xs font-semibold text-neutral-800">
                   About Company (हिंदी)
                   <textarea {...register('aboutCompanyHi')} rows={2} placeholder="बिनमो टेक मोबाइल और वेब एप्लिकेशन बनाती है।" className={compactAreaClass} />
@@ -890,17 +942,18 @@ export default function JobsPage() {
             >
               Cancel
             </button>
-            <button
+            <ActionButton pending={action.pending} label={formModal.editing ? 'Saving…' : 'Publishing…'}
               type="submit"
               className="btn btn-solid h-9 cursor-pointer rounded-lg px-6 text-sm font-bold shadow-sm shadow-primary/25 transition hover:bg-sidebar"
             >
               {formModal.editing ? 'Save Changes' : 'Publish Job'}
-            </button>
+            </ActionButton>
           </div>
         </form>
       </Modal>
 
       <Modal
+        busy={action.pending}
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         title="Delete Job"
@@ -927,13 +980,13 @@ export default function JobsPage() {
               >
                 Cancel
               </button>
-              <button
+              <ActionButton pending={action.pending} label="Deleting…"
                 type="button"
-                onClick={handleConfirmDelete}
+                onClick={() => action.run(handleConfirmDelete)}
                 className="h-10 cursor-pointer rounded-lg bg-danger px-5 text-sm font-semibold text-white shadow-md shadow-danger/25 transition hover:opacity-90"
               >
                 Yes, Delete
-              </button>
+              </ActionButton>
             </div>
           </div>
         )}

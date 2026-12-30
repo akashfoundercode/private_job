@@ -1,38 +1,15 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Users, Briefcase, FileText, Crown, Wallet, Coins } from 'lucide-react';
-import toast from 'react-hot-toast';
 import DataTable from '../../components/DataTable';
 import Badge from '../../components/Badge';
+import Loader from '../../components/Loader';
 import { ROUTES } from '../../constants/routes';
-import { formatNumber } from '../../utils/formatters';
-
-const stats = [
-  ['Total Users', '12,480', Users],
-  ['Total Jobs', '1,245', Briefcase],
-  ['Total Applications', '8,640', FileText],
-  ['Active Subscriptions', '3,250', Crown],
-  ['Pending Payments', '24', Wallet],
-  ['Total Revenue', '₹6,48,750', Coins],
-];
-
-const data = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m, i) => ({
-  m,
-  users: [1000, 1300, 1580, 1900, 2250, 2720][i],
-  revenue: [75000, 100000, 125000, 150000, 194000, 225000][i],
-}));
-
-const apps = [
-  ['Rahul Kumar', 'Flutter Developer', 'Shortlisted'],
-  ['Priya Singh', 'Sales Executive', 'Under Review'],
-  ['Amit Verma', 'Accountant', 'Applied'],
-].map(([name, job, status], id) => ({ id, name, job, status }));
-
-const pays = [
-  ['Neha Sharma', 'Monthly', '₹99'],
-  ['Ravi Gupta', 'Yearly', '₹499'],
-  ['Anjali Das', '3 Months', '₹199'],
-].map(([name, plan, amount], id) => ({ id, name, plan, amount }));
+import useUsers from '../../hooks/useUsers';
+import { getDashboardData, monthlySeries } from '../../services/dashboardService';
+import { getPayments } from '../../services/adminModulesService';
+import { formatNumber, NO_DATA } from '../../utils/formatters';
 
 const Panel = ({ title, action, children }) => (
   <section className="card min-w-0">
@@ -44,21 +21,57 @@ const Panel = ({ title, action, children }) => (
   </section>
 );
 
-const chart = (Chart, series) => (
-  <div className="h-[200px] w-full min-w-0 sm:h-[220px]">
-    <ResponsiveContainer width="100%" height="100%">
-      <Chart data={data}>
-        <CartesianGrid vertical={false} />
-        <XAxis dataKey="m" tick={{ fontSize: 12 }} />
-        <YAxis width={54} tick={{ fontSize: 12 }} tickFormatter={formatNumber} />
-        <Tooltip />
-        {series}
-      </Chart>
-    </ResponsiveContainer>
-  </div>
-);
-
 export default function DashboardPage() {
+  const navigate = useNavigate();
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['dashboard'],
+    queryFn: getDashboardData,
+    retry: false,
+  });
+  const { users } = useUsers();
+  const { data: payments = [] } = useQuery({
+    queryKey: ['payments'],
+    queryFn: () => getPayments(),
+    retry: false,
+  });
+
+  if (isLoading) return <Loader label="Loading dashboard…" />;
+
+  const stats = [
+    ['Total Users', isError ? NO_DATA : data?.totalUsers ?? NO_DATA, Users],
+    ['Total Jobs', isError ? NO_DATA : data?.totalJobs ?? NO_DATA, Briefcase],
+    ['Total Applications', isError ? NO_DATA : data?.totalApplications ?? NO_DATA, FileText],
+    ['Active Subscriptions', isError ? NO_DATA : data?.activeSubscriptions ?? NO_DATA, Crown],
+    ['Pending Payments', isError ? NO_DATA : data?.pendingPayments ?? NO_DATA, Wallet],
+    ['Total Revenue', isError ? NO_DATA : data?.totalRevenue ?? NO_DATA, Coins],
+  ];
+
+  const userChartData = data?.userRegistrations?.length ? data.userRegistrations : monthlySeries(users, 'users');
+  const revenueChartData = data?.revenueOverview?.length ? data.revenueOverview : monthlySeries(payments, 'revenue');
+  const apps = data?.recentApplications ?? [];
+  const pays = data?.pendingPaymentsList?.length
+    ? data.pendingPaymentsList
+    : payments.filter(p => p.status === 'Pending').slice(0, 5).map((p) => ({ id: p.id, name: p.user, plan: p.plan, amount: p.amount }));
+
+  const renderChart = (rows, Chart, series) => {
+    if (!rows.length) {
+      return <div className="flex h-[200px] items-center justify-center text-sm text-muted sm:h-[220px]">No data</div>;
+    }
+    return (
+      <div className="h-[200px] w-full min-w-0 sm:h-[220px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <Chart data={rows}>
+            <CartesianGrid vertical={false} />
+            <XAxis dataKey="m" tick={{ fontSize: 12 }} />
+            <YAxis width={54} tick={{ fontSize: 12 }} tickFormatter={formatNumber} />
+            <Tooltip />
+            {series}
+          </Chart>
+        </ResponsiveContainer>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
@@ -76,7 +89,8 @@ export default function DashboardPage() {
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="User Registrations">
-          {chart(
+          {renderChart(
+            userChartData,
             AreaChart,
             <>
               <defs>
@@ -100,7 +114,7 @@ export default function DashboardPage() {
           )}
         </Panel>
         <Panel title="Revenue Overview">
-          {chart(BarChart, <Bar dataKey="revenue" fill="var(--color-accent)" />)}
+          {renderChart(revenueChartData, BarChart, <Bar dataKey="revenue" fill="var(--color-accent)" />)}
         </Panel>
         <Panel
           title="Recent Job Applications"
@@ -108,6 +122,7 @@ export default function DashboardPage() {
         >
           <DataTable
             rows={apps}
+            emptyMessage="No data"
             columns={[
               { label: 'Applicant', key: 'name' },
               { label: 'Job Title', key: 'job' },
@@ -121,6 +136,7 @@ export default function DashboardPage() {
         >
           <DataTable
             rows={pays}
+            emptyMessage="No data"
             columns={[
               { label: 'User', key: 'name' },
               { label: 'Plan', key: 'plan' },
@@ -130,7 +146,7 @@ export default function DashboardPage() {
                 render: (r) => (
                   <button
                     type="button"
-                    onClick={() => toast(`Reviewing payment for ${r.name} (${r.amount})`)}
+                    onClick={() => navigate(`${ROUTES.PAYMENTS}?review=${r.id}`)}
                     className="cursor-pointer rounded-md border border-primary bg-white px-3 py-1 text-xs font-semibold text-primary transition hover:bg-primary-light"
                   >
                     Review

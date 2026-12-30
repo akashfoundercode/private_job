@@ -1,26 +1,31 @@
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Crown, Gift, Layers, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Badge from '../../components/Badge';
 import DataTable from '../../components/DataTable';
+import Loader from '../../components/Loader';
 import Modal from '../../components/Modal';
 import useDebounce from '../../hooks/useDebounce';
+import { createPlanApi, getPlans, updatePlanApi } from '../../services/adminModulesService';
+import { NO_DATA } from '../../utils/formatters';
 
 const PLAN_ICONS = [Gift, Calendar, Layers, Crown];
 
-const INITIAL_PLANS = [
-  { id: 1, name: 'Free Plan', nameHi: 'फ्री प्लान', type: 'Free', price: '₹0', validity: 'Unlimited', viewLimit: '5', applyLimit: '2', unlimitedViews: false, status: 'Active' },
-  { id: 2, name: 'Monthly Plan', nameHi: 'मासिक प्लान', type: 'Paid', price: '₹99', validity: '30 days', viewLimit: '20', applyLimit: '10', unlimitedViews: false, status: 'Active' },
-  { id: 3, name: 'Quarterly Plan', nameHi: 'तिमाही प्लान', type: 'Paid', price: '₹199', validity: '90 days', viewLimit: '50', applyLimit: '30', unlimitedViews: false, status: 'Active' },
-  { id: 4, name: 'Yearly Plan', nameHi: 'वार्षिक प्लान', type: 'Paid', price: '₹499', validity: '365 days', viewLimit: 'Unlimited', applyLimit: '100', unlimitedViews: true, status: 'Active' },
-];
-
 const EMPTY_FORM = {
-  name: '', nameHi: '', type: 'Paid', price: '', validityDays: '', viewLimit: '', applyLimit: '', unlimitedViews: false, status: 'Active',
+  name: '', type: 'Paid', price: '', validityDays: '', viewLimit: '', applyLimit: '', unlimitedApply: false, unlimitedViews: false, status: 'Active',
 };
 
 export default function PlansPage() {
-  const [plans, setPlans] = useState(INITIAL_PLANS);
+  const action = usePendingAction();
+  const queryClient = useQueryClient();
+  const { data: plans = [], isLoading, isError } = useQuery({
+    queryKey: ['plans'],
+    queryFn: () => getPlans(),
+    retry: false,
+  });
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [modal, setModal] = useState({ open: false, editing: null });
@@ -31,9 +36,17 @@ export default function PlansPage() {
     (p) => p.name.toLowerCase().includes(debouncedQ.toLowerCase()) && (!statusFilter || p.status === statusFilter)
   );
 
-  const toggleStatus = (id) => {
-    setPlans((prev) => prev.map((p) => (p.id === id ? { ...p, status: p.status === 'Active' ? 'Inactive' : 'Active' } : p)));
-    toast.success('Plan status updated');
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['plans'] });
+
+  const toggleStatus = async (plan) => {
+    const nextStatus = plan.status === 'Active' ? 'inactive' : 'active';
+    try {
+      await updatePlanApi(plan.id, { status: nextStatus });
+      await invalidate();
+      toast.success('Plan status updated');
+    } catch (err) {
+      toast.error(err.message || 'Failed to update plan');
+    }
   };
 
   const openAdd = () => {
@@ -43,47 +56,52 @@ export default function PlansPage() {
 
   const openEdit = (p) => {
     setForm({
-      name: p.name,
-      nameHi: p.nameHi || '',
-      type: p.type,
-      price: p.price.replace('₹', ''),
-      validityDays: p.validity.replace(' days', ''),
-      viewLimit: p.viewLimit === 'Unlimited' ? '' : p.viewLimit,
-      applyLimit: p.applyLimit,
+      name: p.name === NO_DATA ? '' : p.name,
+      type: p.type || 'Paid',
+      price: String(p.rawPrice ?? ''),
+      validityDays: String(p.validityDays ?? ''),
+      viewLimit: p.viewLimit === 'Unlimited' || p.viewLimit === NO_DATA ? '' : p.viewLimit,
+      unlimitedApply: p.unlimitedApply,
+      applyLimit: p.unlimitedApply || p.applyLimit === NO_DATA ? '' : p.applyLimit,
       unlimitedViews: p.unlimitedViews,
-      status: p.status,
+      status: p.status === 'Inactive' ? 'Inactive' : 'Active',
     });
     setModal({ open: true, editing: p });
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
     const payload = {
       name: form.name,
-      nameHi: form.nameHi,
-      type: form.type,
-      price: form.type === 'Free' ? '₹0' : `₹${form.price || 0}`,
-      validity: form.validityDays === 'Unlimited' || !form.validityDays ? 'Unlimited' : `${form.validityDays} days`,
-      viewLimit: form.unlimitedViews ? 'Unlimited' : form.viewLimit || '0',
-      applyLimit: form.applyLimit || '0',
-      unlimitedViews: form.unlimitedViews,
-      status: form.status,
+      type: form.type.toLowerCase(),
+      price: form.type === 'Free' ? 0 : Number(form.price || 0),
+      validity_days: Number(form.validityDays || 30),
+      job_view_limit: Number(form.viewLimit || 0),
+      job_apply_limit: Number(form.applyLimit || 0),
+      is_unlimited_view: Boolean(form.unlimitedViews),
+      is_unlimited_apply: form.unlimitedApply,
+      status: form.status.toLowerCase(),
     };
-    if (modal.editing) {
-      setPlans((prev) => prev.map((p) => (p.id === modal.editing.id ? { ...p, ...payload } : p)));
-      toast.success('Plan updated');
-    } else {
-      setPlans((prev) => [...prev, { id: prev.length + 1, ...payload }]);
-      toast.success('Plan added');
+    try {
+      if (modal.editing) {
+        await updatePlanApi(modal.editing.id, payload);
+      } else {
+        await createPlanApi(payload);
+      }
+      await invalidate();
+      toast.success(modal.editing ? 'Plan updated' : 'Plan added');
+      setModal({ open: false, editing: null });
+    } catch (err) {
+      toast.error(err.message || 'Failed to save plan');
     }
-    setModal({ open: false, editing: null });
   };
 
   const handleDelete = (plan) => {
-    setPlans((prev) => prev.filter((p) => p.id !== plan.id));
-    toast.success(`${plan.name} deleted`);
+    toast(`Delete plan is handled via status toggle (${plan.name})`);
   };
+
+  if (isLoading) return <Loader label="Loading plans…" />;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -113,7 +131,8 @@ export default function PlansPage() {
       </div>
 
       <DataTable
-        rows={rows}
+        rows={isError ? [] : rows}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => `${r.id}.` },
           {
@@ -142,7 +161,7 @@ export default function PlansPage() {
                     type="button"
                     role="switch"
                     aria-checked={active}
-                    onClick={() => toggleStatus(r.id)}
+                    disabled={action.pending} onClick={() => action.run(() => toggleStatus(r), 'Updating plan…')}
                     className={`relative inline-flex h-6 w-11 cursor-pointer items-center rounded-full transition-colors ${active ? 'bg-success' : 'bg-neutral-300'}`}
                   >
                     <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${active ? 'translate-x-6' : 'translate-x-1'}`} />
@@ -165,17 +184,14 @@ export default function PlansPage() {
       />
       <p className="text-xs text-muted sm:text-sm">Showing 1–{rows.length} of {plans.length} plans</p>
 
-      <Modal open={modal.open} onClose={() => setModal({ open: false, editing: null })} title={modal.editing ? 'Edit Plan' : 'Add Plan'}>
-        <form onSubmit={handleSave} className="space-y-4">
+      <Modal busy={action.pending} open={modal.open} onClose={() => setModal({ open: false, editing: null })} title={modal.editing ? 'Edit Plan' : 'Add Plan'}>
+        <form onSubmit={action.submit(handleSave)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block text-sm font-semibold">
               Plan Name (English)
               <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Enter plan name" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
             </label>
-            <label className="block text-sm font-semibold">
-              Plan Name (Hindi)
-              <input value={form.nameHi} onChange={(e) => setForm({ ...form, nameHi: e.target.value })} placeholder="Enter Hindi name" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
-            </label>
+
           </div>
           <div className="flex items-center gap-4 text-sm font-semibold">
             <span>Plan Type</span>
@@ -201,12 +217,16 @@ export default function PlansPage() {
             </label>
             <label className="block text-sm font-semibold">
               Job Apply Limit
-              <input value={form.applyLimit} onChange={(e) => setForm({ ...form, applyLimit: e.target.value })} placeholder="Enter apply limit" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
+              <input disabled={form.unlimitedApply} value={form.applyLimit} onChange={(e) => setForm({ ...form, applyLimit: e.target.value })} placeholder="Enter apply limit" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-sm font-normal" />
             </label>
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
             <input type="checkbox" checked={form.unlimitedViews} onChange={(e) => setForm({ ...form, unlimitedViews: e.target.checked })} className="h-4 w-4 accent-primary" />
             Unlimited Job Views
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={form.unlimitedApply} onChange={(e) => setForm({ ...form, unlimitedApply: e.target.checked })} />
+            Unlimited Job Applications
           </label>
           <div className="flex items-center gap-3">
             <span className="text-sm font-semibold">Status</span>
@@ -223,7 +243,7 @@ export default function PlansPage() {
           </div>
           <div className="flex justify-end gap-2 border-t border-line pt-3">
             <button type="button" onClick={() => setModal({ open: false, editing: null })} className="btn cursor-pointer">Cancel</button>
-            <button type="submit" className="btn btn-solid cursor-pointer">Save</button>
+            <ActionButton pending={action.pending} label="Saving…" type="submit" className="btn btn-solid cursor-pointer">Save</ActionButton>
           </div>
         </form>
       </Modal>

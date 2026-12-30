@@ -1,64 +1,150 @@
-const PLAN_META = {
-  Free: { price: '₹0', expiry: 'Lifetime', viewsTotal: 5, appsTotal: 3 },
-  Monthly: { price: '₹99', expiry: '28 Jan 2027', viewsTotal: 20, appsTotal: 10 },
-  '3 Months': { price: '₹199', expiry: '29 Mar 2027', viewsTotal: 50, appsTotal: 25 },
-  Yearly: { price: '₹499', expiry: '29 Dec 2027', viewsTotal: 200, appsTotal: 100 },
+import apiClient, { getList, resolveAssetUrl } from './apiClient';
+import { API_ENDPOINTS } from '../constants/apiEndpoints';
+import { formatCurrency, formatDate, normalizeStatus, orNoData } from '../utils/formatters';
+
+const mapUser = (u, i = 0) => {
+  const sub =
+    (u.subscription_details && typeof u.subscription_details === 'object' ? u.subscription_details : null) ||
+    (u.subscription && typeof u.subscription === 'object' ? u.subscription : {});
+  const planName =
+    u.subscription_plan?.name ||
+    (typeof u.subscription_plan === 'string' && u.subscription_plan) ||
+    u.plan_name ||
+    sub.plan_name ||
+    sub.plan?.name ||
+    u.plan?.name ||
+    (typeof u.plan === 'string' ? u.plan : '') ||
+    'No data';
+  const rawPrice = u.plan_price ?? sub.amount ?? sub.price ?? sub.plan?.price ?? u.plan?.price;
+  const rawApplied = Array.isArray(u.applied_jobs)
+    ? u.applied_jobs
+    : u.applied_jobs?.items || u.appliedJobs || u.applications?.items || u.applications || [];
+  const rawPayments = Array.isArray(u.payment_history)
+    ? u.payment_history
+    : u.payment_history?.items || u.payments || u.paymentHistory || u.subscription_purchases || [];
+  const rawInvites = Array.isArray(u.added_people)
+    ? u.added_people
+    : u.added_people?.items || (Array.isArray(u.invited_people) ? u.invited_people : u.invited_people?.items) || u.people || u.invitedPeople || [];
+
+  return {
+    id: u.id,
+    name: orNoData(u.full_name || u.name),
+    username: orNoData(u.username),
+    profileImg: resolveAssetUrl(u.profile_img || u.avatar || u.img),
+    mobile: orNoData(u.mobile || u.phone),
+    email: orNoData(u.email),
+    dob: formatDate(u.dob),
+    plan: planName,
+    subscriptionStatus: normalizeStatus(u.subscription_status ?? sub.status ?? (typeof u.subscription === 'string' ? u.subscription : null)),
+    planPrice: rawPrice !== undefined && rawPrice !== null && rawPrice !== '' ? formatCurrency(rawPrice) : planName === 'Free' ? '₹0' : '-',
+    startDate: u.subscription_start || u.start_date || sub.starts_at || sub.start_date ? formatDate(u.subscription_start || u.start_date || sub.starts_at || sub.start_date) : '-',
+    expiryDate:
+      u.subscription_expires_at || u.subscription_expiry || u.expiry_date || sub.expires_at || sub.expiry_date || sub.end_date
+        ? formatDate(u.subscription_expires_at || u.subscription_expiry || u.expiry_date || sub.expires_at || sub.expiry_date || sub.end_date)
+        : '-',
+    viewsRemaining: u.views_remaining ?? u.job_views_remaining ?? u.remaining_job_views ?? sub.views_remaining ?? sub.job_views_remaining ?? sub.remaining_views ?? 'No data',
+    viewsTotal: u.views_total ?? u.job_view_limit ?? u.total_job_views ?? sub.views_total ?? sub.job_view_limit ?? sub.plan?.job_view_limit ?? 'No data',
+    appsRemaining: u.apps_remaining ?? u.job_applies_remaining ?? u.job_applications_remaining ?? sub.apps_remaining ?? sub.job_applies_remaining ?? sub.remaining_applies ?? 'No data',
+    appsTotal: u.apps_total ?? u.job_apply_limit ?? u.job_applications_limit ?? sub.apps_total ?? sub.job_apply_limit ?? sub.plan?.job_apply_limit ?? 'No data',
+    jobs:
+      typeof u.applied_jobs === 'number'
+        ? u.applied_jobs
+        : u.applied_jobs?.total ?? u.applied_jobs_count ?? u.jobs_count ?? u.applications_count ?? u.total_applied ?? (Array.isArray(rawApplied) ? rawApplied.length : 0),
+    registeredAt: u.created_at,
+    allottedJobs: sub.allotted_jobs,
+    unlimitedViews: sub.is_unlimited_view,
+    unlimitedApply: sub.is_unlimited_apply,
+    date: formatDate(u.created_at || u.registered_on),
+    status:
+      u.is_active !== undefined && u.is_active !== null
+        ? Boolean(Number(u.is_active))
+          ? 'Active'
+          : 'Blocked'
+        : u.status
+          ? String(u.status).toLowerCase() === 'active'
+            ? 'Active'
+            : 'Blocked'
+          : 'No data',
+    appliedJobsProvided: Array.isArray(u.applied_jobs) || Array.isArray(u.applied_jobs?.items) ||
+      Array.isArray(u.applications) || Array.isArray(u.applications?.items),
+    appliedJobs: Array.isArray(rawApplied)
+      ? rawApplied.map((j, idx) => ({
+          id: j.id ?? idx + 1,
+          title: orNoData(j.job_title || j.title_en || j.title || j.job?.title_en || j.job?.title),
+          company: orNoData(j.company_name || j.company_name_en || j.company || j.job?.company_name || j.job?.company_name_en || j.job?.company),
+          appliedDate: formatDate(j.applied_at || j.created_at),
+          hasCv: Boolean(j.cv_url || j.cv || j.hasCv),
+          cvUrl: resolveAssetUrl(j.cv_url || j.cv || ''),
+          status: normalizeStatus(j.status),
+        }))
+      : [],
+    paymentHistory: Array.isArray(rawPayments)
+      ? rawPayments.map((p, idx) => ({
+          id: p.id ?? idx + 1,
+          plan: orNoData(p.plan_name || p.plan?.name || (typeof p.plan === 'string' ? p.plan : '')),
+          amount: formatCurrency(p.amount ?? p.price ?? p.plan?.price),
+          utr: orNoData(p.utr_number || p.utr),
+          screenshotUrl: resolveAssetUrl(p.payment_screenshot || p.screenshot || ''),
+          submittedOn: formatDate(p.created_at || p.submitted_on),
+          status: normalizeStatus(p.status),
+        }))
+      : [],
+    invitedPeople: Array.isArray(rawInvites)
+      ? rawInvites.map((inv, idx) => ({
+          id: inv.id ?? idx + 1,
+          name: orNoData(inv.name || inv.contact_name),
+          mobile: orNoData(inv.phone || inv.mobile),
+          invitedOn: formatDate(inv.created_at || inv.invited_on),
+        }))
+      : [],
+  };
 };
 
-const SAMPLE_APPLIED_JOBS = [
-  { id: 1, title: 'Flutter Developer', company: 'Binmo Tech', appliedDate: '29 Dec 2026', hasCv: true, status: 'Shortlisted' },
-  { id: 2, title: 'Mobile App Developer', company: 'TechNova Solutions', appliedDate: '29 Dec 2026', hasCv: true, status: 'Interview Scheduled' },
-  { id: 3, title: 'React Developer', company: 'CodeAxis Technologies', appliedDate: '29 Dec 2026', hasCv: false, status: 'Under Review' },
-  { id: 4, title: 'Android Developer', company: 'Founder Codes', appliedDate: '29 Dec 2026', hasCv: true, status: 'Applied' },
-  { id: 5, title: 'UI Developer', company: 'Pixel Labs', appliedDate: '29 Dec 2026', hasCv: false, status: 'Applied' },
-];
+export const getUsers = async (params) => {
+  const rows = await getList(API_ENDPOINTS.USERS.LIST, 'users', params);
+  return rows.map(mapUser);
+};
 
-const MOCK_USERS = [
-  ['Rahul Kumar', '98XXXX3210', 'Monthly', 5, 'Active', '15 Aug 1998'],
-  ['Priya Singh', '87XXXX4512', 'Free', 2, 'Active', '22 Mar 1999'],
-  ['Amit Verma', '99XXXX6734', 'Yearly', 12, 'Active', '10 Nov 1996'],
-  ['Neha Sharma', '76XXXX1290', 'Free', 1, 'Blocked', '04 Jul 2000'],
-  ['Ravi Gupta', '88XXXX2456', '3 Months', 8, 'Active', '19 Jan 1997'],
-  ['Anjali Das', '91XXXX1345', 'Monthly', 4, 'Active', '27 Sep 1998'],
-  ['Karan Shah', '97XXXX8123', 'Free', 0, 'Blocked', '11 Feb 2001'],
-  ['Sneha Roy', '86XXXX5678', 'Yearly', 6, 'Active', '08 Dec 1997'],
-  ['Vikram Joshi', '95XXXX4321', 'Monthly', 3, 'Active', '14 May 1999'],
-  ['Pooja Patel', '94XXXX7890', 'Free', 1, 'Active', '30 Oct 2000'],
-  ['Arjun Nair', '93XXXX1122', '3 Months', 7, 'Active', '06 Jun 1996'],
-  ['Meera Reddy', '92XXXX3344', 'Yearly', 9, 'Blocked', '21 Apr 1998'],
-];
-
-export const getUsers = async () =>
-  MOCK_USERS.map(([name, mobile, plan, jobs, status, dob], i) => {
-    const meta = PLAN_META[plan];
-    const regDate = `${29 - i} Dec 2026`;
-    const appliedJobs = SAMPLE_APPLIED_JOBS.slice(0, Math.max(1, Math.min(jobs || 2, SAMPLE_APPLIED_JOBS.length)));
-
-    return {
-      id: i + 1,
-      name,
-      username: name.toLowerCase().replace(/\s+/g, ''),
-      mobile,
-      email: `${name.split(' ')[0].toLowerCase()}@example.com`,
-      dob,
-      plan,
-      planPrice: meta.price,
-      startDate: regDate,
-      expiryDate: meta.expiry,
-      viewsRemaining: Math.max(1, meta.viewsTotal - (jobs + 3)),
-      viewsTotal: meta.viewsTotal,
-      appsRemaining: Math.max(0, meta.appsTotal - jobs),
-      appsTotal: meta.appsTotal,
-      jobs,
-      date: regDate,
-      status,
-      appliedJobs,
-      paymentHistory: [
-        { id: 1, plan: `${plan} Plan`, amount: meta.price, utr: `6294827160${35 + i}`, submittedOn: regDate, status: 'Approved' },
-        { id: 2, plan: `${plan} Plan`, amount: meta.price, utr: `6294827160${53 + i}`, submittedOn: regDate, status: 'Rejected' },
-      ],
-      invitedPeople: [
-        { id: 1, name: 'Priya Singh', mobile: '87XXXX4512', invitedOn: '30 Dec 2026' },
-      ],
-    };
+export const getUserById = async (id) => {
+  const res = await apiClient.get(API_ENDPOINTS.USERS.DETAIL(id));
+  const root = res?.data || res || {};
+  const userObj = root?.personal_information || root?.user || root;
+  return mapUser({
+    ...root,
+    ...userObj,
+    id: userObj.id ?? userObj.user_id ?? id,
+    applied_jobs: root.applied_jobs ?? root.applications ?? userObj.applied_jobs ?? userObj.applications,
+    payment_history: userObj.payment_history || root.payment_history || root.payments || root.subscription_purchases,
+    added_people: userObj.added_people || root.added_people || root.invited_people || root.people,
+    subscription_details: userObj.subscription_details || root.subscription_details || userObj.subscription || root.subscription,
   });
+};
+
+export const toggleUserStatusApi = async (id) => {
+  return apiClient.patch(API_ENDPOINTS.USERS.TOGGLE_STATUS(id));
+};
+
+// /api/people is scoped to the signed-in account. Admin profiles include added_people.
+export async function getInvites(users, signal) {
+  const results = [];
+  let next = 0;
+  async function loadProfiles() {
+    while (next < users.length) {
+      signal?.throwIfAborted();
+      const user = users[next++];
+      const profile = await getUserById(user.id);
+      for (const person of profile.invitedPeople) {
+        results.push({
+          id: person.id,
+          invitedBy: user.name,
+          userMobile: user.mobile,
+          contactName: person.name,
+          contactNumber: person.mobile,
+          invitedDate: person.invitedOn,
+        });
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, users.length) }, loadProfiles));
+  return results.sort((a, b) => b.id - a.id);
+}

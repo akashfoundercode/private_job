@@ -1,51 +1,64 @@
+import ActionButton from '../../components/ActionButton';
+import usePendingAction from '../../hooks/usePendingAction';
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, Send, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import Badge from '../../components/Badge';
 import DataTable from '../../components/DataTable';
+import Loader from '../../components/Loader';
 import Modal from '../../components/Modal';
 import Pagination from '../../components/Pagination';
 import usePagination from '../../hooks/usePagination';
-
-const INITIAL_HISTORY = [
-  { id: 1, title: 'New Jobs', message: 'Explore the latest IT jobs.', sentTo: 'All Users', totalUsers: '12,480', dateTime: '30 Dec 2026 10:30 AM', status: 'Sent' },
-  { id: 2, title: 'Plan Reminder', message: 'Your plan expires soon.', sentTo: 'Selected Users', totalUsers: '25', dateTime: '29 Dec 2026 04:15 PM', status: 'Sent' },
-  { id: 3, title: 'CV Update', message: 'Please upload a clear CV.', sentTo: 'Single User', totalUsers: '1', dateTime: '29 Dec 2026 02:20 PM', status: 'Failed' },
-  { id: 4, title: 'New Opening', message: 'Apply for a sales role.', sentTo: 'Selected Users', totalUsers: '48', dateTime: '28 Dec 2026 11:45 AM', status: 'Sent' },
-  { id: 5, title: 'Payment Approved', message: 'Your monthly plan is active.', sentTo: 'Single User', totalUsers: '1', dateTime: '27 Dec 2026 03:10 PM', status: 'Sent' },
-  { id: 6, title: 'Job Alert', message: 'New teaching jobs are live.', sentTo: 'All Users', totalUsers: '12,410', dateTime: '26 Dec 2026 09:00 AM', status: 'Sent' },
-];
-
-const SAMPLE_USERS = ['Rahul Kumar', 'Priya Singh', 'Amit Verma', 'Neha Sharma', 'Ravi Gupta'];
+import useUsers from '../../hooks/useUsers';
+import { getNotifications, sendNotificationApi } from '../../services/adminModulesService';
+import { NO_DATA } from '../../utils/formatters';
 
 export default function NotificationsPage() {
-  const [history, setHistory] = useState(INITIAL_HISTORY);
+  const action = usePendingAction();
+  const queryClient = useQueryClient();
+  const { data: history = [], isLoading, isError } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => getNotifications(),
+    retry: false,
+  });
+  const { users } = useUsers();
   const [open, setOpen] = useState(false);
-  const [sendTo, setSendTo] = useState('Selected Users');
-  const [selectedUsers, setSelectedUsers] = useState(['Rahul Kumar', 'Priya Singh']);
+  const [sendTo, setSendTo] = useState('All Users');
+  const [selectedUsers, setSelectedUsers] = useState([]);
   const [userSearch, setUserSearch] = useState('');
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
 
   const { page, totalPages, totalItems, startIndex, endIndex, paginatedItems, setPage } = usePagination(history, 10);
 
-  const filteredUsers = SAMPLE_USERS.filter(
-    (u) => u.toLowerCase().includes(userSearch.toLowerCase()) && !selectedUsers.includes(u)
+  const filteredUsers = users.filter(
+    (u) =>
+      `${u.name} ${u.mobile}`.toLowerCase().includes(userSearch.toLowerCase()) &&
+      !selectedUsers.some((s) => s.id === u.id)
   );
 
-  const handleSend = (e) => {
+  const handleSend = async (e) => {
     e.preventDefault();
     if (!title.trim() || !message.trim()) return;
-    const count = sendTo === 'All Users' ? '12,480' : sendTo === 'Single User' ? '1' : String(selectedUsers.length || 1);
-    setHistory((prev) => [
-      { id: prev.length + 1, title, message, sentTo: sendTo, totalUsers: count, dateTime: '30 Dec 2026 03:05 PM', status: 'Sent' },
-      ...prev,
-    ]);
-    toast.success('Notification sent');
-    setTitle('');
-    setMessage('');
-    setOpen(false);
+    const payload =
+      sendTo === 'All Users'
+        ? { title, message, target: 'all' }
+        : { title, message, target: 'users', user_ids: selectedUsers.map((u) => u.id) };
+
+    try {
+      await sendNotificationApi(payload);
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      toast.success('Notification sent');
+      setTitle('');
+      setMessage('');
+      setSelectedUsers([]);
+      setOpen(false);
+    } catch (err) {
+      toast.error(err.message || 'Failed to send notification');
+    }
   };
+
+  if (isLoading) return <Loader label="Loading notifications…" />;
 
   return (
     <section className="card space-y-5 rounded-xl shadow-xs">
@@ -61,7 +74,8 @@ export default function NotificationsPage() {
       </div>
 
       <DataTable
-        rows={paginatedItems}
+        rows={isError ? [] : paginatedItems}
+        emptyMessage={isError ? 'Could not load records. Please retry.' : NO_DATA}
         columns={[
           { label: 'S.No.', render: (r) => `${r.id}.` },
           { label: 'Title', render: (r) => <b>{r.title}</b> },
@@ -69,13 +83,13 @@ export default function NotificationsPage() {
           { label: 'Sent To', key: 'sentTo' },
           { label: 'Total Users', key: 'totalUsers' },
           { label: 'Date & Time', render: (r) => <span className="whitespace-nowrap">{r.dateTime}</span> },
-          { label: 'Status', render: (r) => <Badge value={r.status} /> },
+          { label: 'Read', key: 'readCount' },
         ]}
       />
       <Pagination page={page} totalPages={totalPages} totalItems={totalItems} startIndex={startIndex} endIndex={endIndex} onPageChange={setPage} itemLabel="notifications" />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Send Notification">
-        <form onSubmit={handleSend} className="space-y-4">
+      <Modal busy={action.pending} open={open} onClose={() => setOpen(false)} title="Send Notification">
+        <form onSubmit={action.submit(handleSend)} className="space-y-4">
           <div>
             <p className="text-sm font-semibold">Send To</p>
             <div className="mt-2 flex flex-wrap gap-4 text-sm font-medium">
@@ -101,23 +115,23 @@ export default function NotificationsPage() {
               </div>
               {userSearch && filteredUsers.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {filteredUsers.map((u) => (
+                  {filteredUsers.slice(0, 6).map((u) => (
                     <button
-                      key={u}
+                      key={u.id}
                       type="button"
                       onClick={() => { setSelectedUsers([...selectedUsers, u]); setUserSearch(''); }}
                       className="cursor-pointer rounded-md border border-line bg-page px-2.5 py-1 text-xs font-semibold hover:border-primary hover:text-primary"
                     >
-                      + {u}
+                      + {u.name}
                     </button>
                   ))}
                 </div>
               )}
               <div className="flex flex-wrap gap-1.5">
                 {selectedUsers.map((u) => (
-                  <span key={u} className="inline-flex items-center gap-1 rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary">
-                    {u}
-                    <button type="button" onClick={() => setSelectedUsers(selectedUsers.filter((x) => x !== u))} className="cursor-pointer">
+                  <span key={u.id} className="inline-flex items-center gap-1 rounded-full bg-primary-light px-3 py-1 text-xs font-bold text-primary">
+                    {u.name}
+                    <button type="button" onClick={() => setSelectedUsers(selectedUsers.filter((x) => x.id !== u.id))} className="cursor-pointer">
                       <X size={12} />
                     </button>
                   </span>
@@ -132,13 +146,13 @@ export default function NotificationsPage() {
           </label>
           <label className="block text-sm font-semibold">
             Notification Message
-            <textarea required rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="New jobs are available in your category. Open Private Job to explore and apply." className="mt-1 w-full rounded-lg border border-line p-3 text-sm font-normal" />
+            <textarea required rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="New jobs are available in your category." className="mt-1 w-full rounded-lg border border-line p-3 text-sm font-normal" />
           </label>
           <div className="flex justify-end gap-2 border-t border-line pt-3">
             <button type="button" onClick={() => setOpen(false)} className="btn cursor-pointer">Cancel</button>
-            <button type="submit" className="btn btn-solid inline-flex cursor-pointer items-center gap-1.5">
+            <ActionButton pending={action.pending} label="Sending…" type="submit" className="btn btn-solid inline-flex cursor-pointer items-center gap-1.5">
               <Send size={15} /> Send Notification
-            </button>
+            </ActionButton>
           </div>
         </form>
       </Modal>

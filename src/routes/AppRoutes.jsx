@@ -29,6 +29,7 @@ export default function AppRoutes() {
       <Route element={isAuthenticated ? <DashboardLayout /> : <Navigate to={ROUTES.LOGIN} replace />}>
         <Route index element={<DashboardPage />} />
         <Route path={ROUTES.USERS.slice(1)} element={<UsersPage />} />
+        <Route path={`${ROUTES.USERS.slice(1)}/:id`} element={<UsersPage />} />
         <Route path={ROUTES.CATEGORIES.slice(1)} element={<CategoriesPage />} />
         <Route path={ROUTES.JOBS.slice(1)} element={<JobsPage />} />
         <Route path={ROUTES.APPLICATIONS.slice(1)} element={<ApplicationsPage />} />

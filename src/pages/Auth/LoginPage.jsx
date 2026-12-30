@@ -1,9 +1,12 @@
+import ActionButton from '../../components/ActionButton';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ArrowRight, Eye, EyeOff, Lock, ShieldCheck, User } from 'lucide-react';
+import toast from 'react-hot-toast';
 import useAuth from '../../hooks/useAuth';
+import { loginAdmin } from '../../services/authService';
 import logo from '../../assets/logos/PrivateJob Logo.png';
 import loginIcon from '../../assets/images/login-icon.webp';
 import loginBg from '../../assets/images/login-bg.webp';
@@ -17,13 +20,22 @@ const schema = z.object({
 export default function LoginPage() {
   const { login } = useAuth();
   const [show, setShow] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const { register, handleSubmit, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { username: 'admin', password: 'admin123' },
+    defaultValues: { username: '', password: '' },
   });
 
-  const onSubmit = (values) => {
-    login({ name: values.username });
+  const onSubmit = async (values) => {
+    setSubmitting(true);
+    try {
+      const { user } = await loginAdmin(values);
+      login(user);
+    } catch (err) {
+      toast.error(err.message || 'Login failed');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const input = (name, label, type, Icon, autoComplete, extra) => (
@@ -75,9 +87,12 @@ export default function LoginPage() {
                 </button>
               ))}
             </div>
-            <button className="btn btn-solid flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-[15px] font-bold shadow-md shadow-primary/25 transition hover:bg-sidebar sm:h-12">
+            <ActionButton type="submit"
+              pending={submitting} label="Signing in…"
+              className="btn btn-solid flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-[15px] font-bold shadow-md shadow-primary/25 transition hover:bg-sidebar disabled:opacity-60 sm:h-12"
+            >
               Sign In <ArrowRight size={18} />
-            </button>
+            </ActionButton>
           </div>
         </form>
         <p className="mt-4 text-center text-xs text-muted lg:mt-6">© 2026 PrivateJob. All rights reserved.</p>
